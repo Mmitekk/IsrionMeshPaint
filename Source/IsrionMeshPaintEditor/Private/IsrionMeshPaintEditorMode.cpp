@@ -1,0 +1,805 @@
+// Copyright (c) 2026 Isrion Team. All Rights Reserved.
+
+#include "IsrionMeshPaintEditorMode.h"
+#include "IsrionMeshPaintEditorToolkit.h"
+#include "IsrionMeshPaintModule.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/SkeletalMesh.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/MeshComponent.h"
+#include "Editor.h"
+#include "EditorViewportClient.h"
+#include "EditorModeManager.h"
+#include "SceneManagement.h"
+#include "PrimitiveDrawingUtils.h"
+#include "CanvasItem.h"
+#include "CanvasTypes.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+
+#define LOCTEXT_NAMESPACE "UIsrionMeshPaintEditorMode"
+
+const FEditorModeID UIsrionMeshPaintEditorMode::ModeID = TEXT("EM_IsrionMeshPaint");
+
+UIsrionMeshPaintEditorMode::UIsrionMeshPaintEditorMode()
+{
+	Info = FEditorModeInfo(
+		ModeID,
+		LOCTEXT("MeshPaintModeName", "Isrion Mesh Paint"),
+		FSlateIcon(),
+		true
+	);
+
+	// 12 curated starter swatches (skin, hair, cloth, leather, gold, steel)
+	CustomPalette = {
+		FLinearColor(0.76f, 0.56f, 0.45f, 1.0f), // Warm Skin
+		FLinearColor(0.58f, 0.40f, 0.31f, 1.0f), // Tan Skin
+		FLinearColor(0.06f, 0.36f, 0.85f, 1.0f), // Lucia Blue
+		FLinearColor(0.18f, 0.12f, 0.09f, 1.0f), // Dark Leather
+		FLinearColor(0.32f, 0.21f, 0.14f, 1.0f), // Brown Leather
+		FLinearColor(0.03f, 0.03f, 0.035f, 1.0f),// Raven Black
+		FLinearColor(0.08f, 0.05f, 0.04f, 1.0f), // Espresso Hair
+		FLinearColor(0.18f, 0.09f, 0.05f, 1.0f), // Chestnut
+		FLinearColor(0.65f, 0.50f, 0.16f, 1.0f), // Brass / Gold
+		FLinearColor(0.55f, 0.57f, 0.60f, 1.0f), // Steel
+		FLinearColor(0.86f, 0.86f, 0.86f, 1.0f), // Linen White
+		FLinearColor(0.45f, 0.06f, 0.06f, 1.0f)  // Crimson
+	};
+
+	HairSettings.ApplyPreset(EIsrionHairPreset::EspressoBrown);
+	StatusMessage = TEXT("Наведите курсор на меш: ЛКМ — рисовать, Shift+ЛКМ — пипетка, Ctrl+ЛКМ — точка штампа, Alt+ЛКМ — вращать камеру.");
+}
+
+void UIsrionMeshPaintEditorMode::Enter()
+{
+	Super::Enter();
+	bIsPainting = false;
+	bHoverHitValid = false;
+	bHasLastView = false;
+}
+
+void UIsrionMeshPaintEditorMode::Exit()
+{
+	if (bIsPainting)
+	{
+		Canvas.EndStroke();
+		bIsPainting = false;
+	}
+	if (Canvas.HasUncommittedChanges())
+	{
+		FString AutoCommitMsg;
+		Canvas.CommitBuffersToSourceTextures(false, AutoCommitMsg);
+	}
+	Canvas.DetachLivePreviewFromComponent(TargetPreviewComp.Get());
+	Super::Exit();
+}
+
+void UIsrionMeshPaintEditorMode::CreateToolkit()
+{
+	Toolkit = MakeShared<FIsrionMeshPaintEditorToolkit>();
+}
+
+UObject* UIsrionMeshPaintEditorMode::GetTargetMeshAsset() const
+{
+	if (TargetStaticMesh.IsValid()) { return TargetStaticMesh.Get(); }
+	if (TargetSkeletalMesh.IsValid()) { return TargetSkeletalMesh.Get(); }
+	return nullptr;
+}
+
+void UIsrionMeshPaintEditorMode::EnsurePreviewCompBound()
+{
+	if (TargetPreviewComp.IsValid())
+	{
+		return;
+	}
+
+	UWorld* PreferredWorld = Owner ? Owner->GetWorld() : nullptr;
+	if (!PreferredWorld && Owner)
+	{
+		if (FEditorViewportClient* VC = Owner->GetFocusedViewportClient())
+		{
+			PreferredWorld = VC->GetWorld();
+		}
+	}
+
+	if (TargetStaticMesh.IsValid())
+	{
+		UStaticMesh* SM = TargetStaticMesh.Get();
+		for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
+		{
+			UWorld* W = It->GetWorld();
+			if (!W || It->GetStaticMesh() != SM) { continue; }
+			if (W == PreferredWorld || W->WorldType == EWorldType::EditorPreview)
+			{
+				TargetPreviewComp = *It;
+				if (W == PreferredWorld) { break; }
+			}
+		}
+	}
+	else if (TargetSkeletalMesh.IsValid())
+	{
+		USkeletalMesh* SKM = TargetSkeletalMesh.Get();
+		for (TObjectIterator<USkeletalMeshComponent> It; It; ++It)
+		{
+			UWorld* W = It->GetWorld();
+			if (!W || It->GetSkeletalMeshAsset() != SKM) { continue; }
+			if (W == PreferredWorld || W->WorldType == EWorldType::EditorPreview)
+			{
+				TargetPreviewComp = *It;
+				if (W == PreferredWorld) { break; }
+			}
+		}
+	}
+}
+
+void UIsrionMeshPaintEditorMode::SetTargetStaticMesh(UStaticMesh* InStaticMesh, UMeshComponent* InPreviewComp)
+{
+	Canvas.DetachLivePreviewFromComponent(TargetPreviewComp.Get());
+	TargetSkeletalMesh.Reset();
+	TargetStaticMesh = InStaticMesh;
+	TargetPreviewComp = InPreviewComp;
+	bHasCloneSource = false;
+
+	EnsurePreviewCompBound();
+	MeshCache.BuildFromStaticMesh(InStaticMesh);
+	RefreshSlotsAndLoad(0);
+	InvalidateAssociatedViewports();
+}
+
+void UIsrionMeshPaintEditorMode::SetTargetSkeletalMesh(USkeletalMesh* InSkeletalMesh, UMeshComponent* InPreviewComp)
+{
+	Canvas.DetachLivePreviewFromComponent(TargetPreviewComp.Get());
+	TargetStaticMesh.Reset();
+	TargetSkeletalMesh = InSkeletalMesh;
+	TargetPreviewComp = InPreviewComp;
+	bHasCloneSource = false;
+
+	EnsurePreviewCompBound();
+	MeshCache.BuildFromSkeletalMesh(InSkeletalMesh);
+	RefreshSlotsAndLoad(0);
+	InvalidateAssociatedViewports();
+}
+
+void UIsrionMeshPaintEditorMode::RefreshSlotsAndLoad(int32 PreferredSlotIdx)
+{
+	Canvas.DetachLivePreviewFromComponent(TargetPreviewComp.Get());
+	UObject* Asset = GetTargetMeshAsset();
+	if (!Asset)
+	{
+		DiscoveredSlots.Reset();
+		Canvas.Reset();
+		StatusMessage = TEXT("Меш не выбран.");
+		return;
+	}
+
+	FIsrionTextureCanvas::DiscoverMaterialSlots(Asset, DiscoveredSlots);
+	if (DiscoveredSlots.Num() == 0)
+	{
+		Canvas.Reset();
+		StatusMessage = TEXT("У меша нет слотов материалов.");
+		return;
+	}
+
+	ActiveSlotIndex = DiscoveredSlots.IsValidIndex(PreferredSlotIdx) ? PreferredSlotIdx : 0;
+	if (Canvas.LoadSlot(Asset, DiscoveredSlots[ActiveSlotIndex], StatusMessage))
+	{
+		EnsurePreviewCompBound();
+		Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get());
+	}
+	if (Toolkit.IsValid())
+	{
+		static_cast<FIsrionMeshPaintEditorToolkit*>(Toolkit.Get())->RefreshSlotComboOptions();
+	}
+}
+
+void UIsrionMeshPaintEditorMode::SelectMaterialSlot(int32 SlotIdx)
+{
+	if (DiscoveredSlots.IsValidIndex(SlotIdx) && SlotIdx != ActiveSlotIndex)
+	{
+		if (Canvas.HasUncommittedChanges())
+		{
+			FString CommitMsg;
+			Canvas.CommitBuffersToSourceTextures(false, CommitMsg);
+		}
+		Canvas.DetachLivePreviewFromComponent(TargetPreviewComp.Get());
+		ActiveSlotIndex = SlotIdx;
+		if (Canvas.LoadSlot(GetTargetMeshAsset(), DiscoveredSlots[ActiveSlotIndex], StatusMessage))
+		{
+			EnsurePreviewCompBound();
+			Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get());
+		}
+		InvalidateAssociatedViewports();
+	}
+}
+
+void UIsrionMeshPaintEditorMode::SetActiveColor(const FLinearColor& NewColor)
+{
+	BrushSettings.PaintColor = NewColor;
+	BrushSettings.PaintColor.A = 1.0f;
+
+	// Record in recent colors (unique, max 8)
+	RecentColors.RemoveAll([&](const FLinearColor& C) { return C.Equals(BrushSettings.PaintColor, 0.01f); });
+	RecentColors.Insert(BrushSettings.PaintColor, 0);
+	if (RecentColors.Num() > 8)
+	{
+		RecentColors.SetNum(8);
+	}
+}
+
+void UIsrionMeshPaintEditorMode::AddColorToPalette(const FLinearColor& Color)
+{
+	FLinearColor C = Color;
+	C.A = 1.0f;
+	if (!CustomPalette.ContainsByPredicate([&](const FLinearColor& E) { return E.Equals(C, 0.01f); }))
+	{
+		CustomPalette.Add(C);
+	}
+}
+
+bool UIsrionMeshPaintEditorMode::HasBackupOnDisk() const
+{
+	return Canvas.HasBackupOnDisk(GetTargetMeshAsset());
+}
+
+bool UIsrionMeshPaintEditorMode::CreateBackup(FString& OutMsg)
+{
+	const bool bOk = Canvas.CreateBackup(GetTargetMeshAsset(), OutMsg);
+	StatusMessage = OutMsg;
+	return bOk;
+}
+
+bool UIsrionMeshPaintEditorMode::RestoreFromBackup(FString& OutMsg)
+{
+	const bool bOk = Canvas.RestoreFromBackup(GetTargetMeshAsset(), OutMsg);
+	StatusMessage = OutMsg;
+	RefreshSlotsAndLoad(ActiveSlotIndex);
+	InvalidateAssociatedViewports();
+	return bOk;
+}
+
+bool UIsrionMeshPaintEditorMode::CreateWorkingCopy(FString& OutMsg)
+{
+	const bool bOk = Canvas.CreateWorkingCopy(GetTargetMeshAsset(), ActiveSlotIndex, OutMsg);
+	StatusMessage = OutMsg;
+	if (bOk)
+	{
+		RefreshSlotsAndLoad(ActiveSlotIndex);
+	}
+	InvalidateAssociatedViewports();
+	return bOk;
+}
+
+bool UIsrionMeshPaintEditorMode::SavePaintedTextures(FString& OutMsg)
+{
+	const bool bOk = Canvas.CommitBuffersToSourceTextures(true, OutMsg);
+	StatusMessage = OutMsg;
+	return bOk;
+}
+
+bool UIsrionMeshPaintEditorMode::FillActiveSlotNow(FString& OutMsg)
+{
+	if (!Canvas.IsLoaded())
+	{
+		OutMsg = TEXT("В активном слоте нет редактируемых текстур.");
+		StatusMessage = OutMsg;
+		return false;
+	}
+	if (Canvas.FillMaterialSlot(MeshCache, BrushSettings))
+	{
+		OutMsg = FString::Printf(TEXT("Слот [%d] полностью залит выбранным цветом/PBR."), ActiveSlotIndex);
+		StatusMessage = OutMsg;
+		InvalidateAssociatedViewports();
+		return true;
+	}
+	OutMsg = TEXT("Не найдено треугольников в активном слоте для заливки.");
+	StatusMessage = OutMsg;
+	return false;
+}
+
+FString UIsrionMeshPaintEditorMode::GetActiveToolHint() const
+{
+	switch (BrushSettings.ActiveTool)
+	{
+	case EIsrionPaintTool::Brush:            return TEXT("Кисть: зажмите ЛКМ на модели и ведите курсор.");
+	case EIsrionPaintTool::CloneStamp:       return bHasCloneSource
+		? TEXT("Штамп: источник задан (бирюзовая звезда). Ведите ЛКМ по пятну.")
+		: TEXT("Штамп: сначала зажмите Ctrl+ЛКМ по чистому участку, затем рисуйте ЛКМ.");
+	case EIsrionPaintTool::HealInpaint:      return TEXT("Лечить: ведите ЛКМ по тёмным пятнам Tripo — затянет цветом вокруг.");
+	case EIsrionPaintTool::SmudgeBlur:       return TEXT("Смягчить: ведите ЛКМ по резким стыкам для плавного сглаживания.");
+	case EIsrionPaintTool::Eyedropper:       return TEXT("Пипетка: кликните ЛКМ по модели (или Shift+ЛКМ в любом инструменте).");
+	case EIsrionPaintTool::EraseToBackup:    return TEXT("Ластик: ведите ЛКМ, чтобы вернуть область к исходной текстуре.");
+	case EIsrionPaintTool::FillUVIsland:     return TEXT("Залить UV: кликните ЛКМ по сегменту сетки (UV-острову).");
+	case EIsrionPaintTool::FillColorWand:    return TEXT("По цвету: кликните ЛКМ по участку — зальёт схожий цвет в пределах допуска.");
+	case EIsrionPaintTool::FillMaterialSlot: return TEXT("Весь слот: кликните по мешу или нажмите кнопку «Весь слот».");
+	case EIsrionPaintTool::HairStrandBrush:  return TEXT("Кисть прядей: ведите ЛКМ по волосам для ручной прорисовки волосков.");
+	case EIsrionPaintTool::HairMaskBrush:    return TEXT("Кисть маски: ЛКМ — отметить волосы розовым, Shift+ЛКМ — стереть маску.");
+	case EIsrionPaintTool::HairAutoMask:     return TEXT("Авто-маска: кликните ЛКМ по волосам на модели, чтобы выделить их по цвету.");
+	default:                                 return TEXT("ЛКМ — действие, Alt+ЛКМ — вращать камеру.");
+	}
+}
+
+bool UIsrionMeshPaintEditorMode::Undo()
+{
+	const bool bOk = Canvas.Undo();
+	if (bOk)
+	{
+		StatusMessage = TEXT("Отменено (Ctrl+Z).");
+		InvalidateAssociatedViewports();
+	}
+	return bOk;
+}
+
+bool UIsrionMeshPaintEditorMode::Redo()
+{
+	const bool bOk = Canvas.Redo();
+	if (bOk)
+	{
+		StatusMessage = TEXT("Повторено (Ctrl+Y).");
+		InvalidateAssociatedViewports();
+	}
+	return bOk;
+}
+
+void UIsrionMeshPaintEditorMode::SelectHairPreset(EIsrionHairPreset NewPreset)
+{
+	HairSettings.ApplyPreset(NewPreset);
+}
+
+bool UIsrionMeshPaintEditorMode::ApplyHairStudio(FString& OutMsg)
+{
+	const bool bOk = Canvas.ApplyHairStudioEffect(MeshCache, HairSettings, OutMsg);
+	StatusMessage = OutMsg;
+	InvalidateAssociatedViewports();
+	return bOk;
+}
+
+bool UIsrionMeshPaintEditorMode::ResetHairToBackup(FString& OutMsg)
+{
+	const bool bOk = Canvas.ResetHairToBackup(OutMsg);
+	StatusMessage = OutMsg;
+	InvalidateAssociatedViewports();
+	return bOk;
+}
+
+bool UIsrionMeshPaintEditorMode::UpgradeHairShader(FString& OutMsg)
+{
+	UMaterialInterface* NewMat = Canvas.UpgradeToRealisticHairMaterial(GetTargetMeshAsset(), ActiveSlotIndex, OutMsg);
+	StatusMessage = OutMsg;
+	if (NewMat && TargetPreviewComp.IsValid())
+	{
+		Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get());
+	}
+	InvalidateAssociatedViewports();
+	return NewMat != nullptr;
+}
+
+void UIsrionMeshPaintEditorMode::ClearHairMask()
+{
+	Canvas.ClearHairMask();
+	StatusMessage = TEXT("Маска волос очищена.");
+	InvalidateAssociatedViewports();
+}
+
+void UIsrionMeshPaintEditorMode::SetShowHairMaskOverlay(bool bShow)
+{
+	Canvas.SetShowHairMaskOverlay(bShow);
+	InvalidateAssociatedViewports();
+}
+
+void UIsrionMeshPaintEditorMode::InvalidateAssociatedViewports()
+{
+	if (Owner)
+	{
+		if (FEditorViewportClient* VC = Owner->GetFocusedViewportClient())
+		{
+			VC->Invalidate();
+		}
+	}
+	if (GEditor)
+	{
+		GEditor->RedrawAllViewports(false);
+	}
+}
+
+FTransform UIsrionMeshPaintEditorMode::GetTargetWorldTransform() const
+{
+	return TargetPreviewComp.IsValid() ? TargetPreviewComp->GetComponentTransform() : FTransform::Identity;
+}
+
+bool UIsrionMeshPaintEditorMode::RaycastScreenPos(
+	FEditorViewportClient* ViewportClient,
+	int32 X,
+	int32 Y,
+	FVector& OutLocalPos,
+	FVector& OutLocalNorm,
+	FVector2D& OutUV,
+	int32& OutTriIdx) const
+{
+	if (!ViewportClient || !MeshCache.IsValid())
+	{
+		return false;
+	}
+
+	FVector RayOrigin = FVector::ZeroVector;
+	FVector RayDir = FVector::ForwardVector;
+	if (bHasLastView && LastViewRect.Width() > 0 && LastViewRect.Height() > 0)
+	{
+		FSceneView::DeprojectScreenToWorld(
+			FVector2D(float(X), float(Y)),
+			LastViewRect,
+			LastViewMatrices.GetViewToWorld(),
+			LastViewMatrices.GetClipToView(),
+			RayOrigin,
+			RayDir);
+		RayDir.Normalize();
+	}
+	else
+	{
+		const FViewportCursorLocation Cursor = ViewportClient->GetCursorWorldLocationFromMousePos();
+		RayOrigin = Cursor.GetOrigin();
+		RayDir = Cursor.GetDirection();
+	}
+
+	const FTransform TM = GetTargetWorldTransform();
+	const FVector LocalOrig = TM.InverseTransformPosition(RayOrigin);
+	const FVector LocalDir = TM.InverseTransformVectorNoScale(RayDir).GetSafeNormal();
+	return MeshCache.RaycastMesh(LocalOrig, LocalDir, -1, OutLocalPos, OutLocalNorm, OutUV, OutTriIdx);
+}
+
+void UIsrionMeshPaintEditorMode::HandlePrimaryPress(
+	const FVector& LocalPos,
+	const FVector& LocalNorm,
+	const FVector2D& HitUV,
+	int32 HitTriIdx,
+	bool bShiftDown,
+	bool bCtrlDown)
+{
+	if (MeshCache.GetTriangles().IsValidIndex(HitTriIdx))
+	{
+		const int32 HitSlot = MeshCache.GetTriangles()[HitTriIdx].MaterialIndex;
+		if (HitSlot != ActiveSlotIndex && DiscoveredSlots.IsValidIndex(HitSlot))
+		{
+			if (DiscoveredSlots[HitSlot].HasEditableTextures())
+			{
+				SelectMaterialSlot(HitSlot);
+			}
+			else
+			{
+				StatusMessage = FString::Printf(TEXT("Слот [%d] не имеет текстур для покраски. Выберите слот с текстурами выше."), HitSlot);
+				return;
+			}
+		}
+	}
+
+	if (!Canvas.IsLoaded())
+	{
+		StatusMessage = TEXT("В активном слоте нет редактируемых текстур. Переключите «Слот» вверху панели.");
+		return;
+	}
+
+	if (bCtrlDown)
+	{
+		bHasCloneSource = true;
+		CloneSourceLocalPos = LocalPos;
+		StatusMessage = TEXT("Точка источника клон-штампа задана (бирюзовая звезда). Отпустите Ctrl и закрашивайте пятно ЛКМ.");
+		return;
+	}
+
+	if (bShiftDown && BrushSettings.ActiveTool != EIsrionPaintTool::HairMaskBrush)
+	{
+		FLinearColor PickedCol;
+		float PickedRough = 0.5f, PickedMet = 0.0f, PickedAO = 1.0f;
+		if (Canvas.SampleSurfaceAtHit(MeshCache, HitUV, PickedCol, PickedRough, PickedMet, PickedAO))
+		{
+			SetActiveColor(PickedCol);
+			BrushSettings.TargetRoughness = PickedRough;
+			BrushSettings.TargetMetallic = PickedMet;
+			BrushSettings.TargetAO = PickedAO;
+			StatusMessage = FString::Printf(TEXT("Пипетка: R=%.2f G=%.2f B=%.2f | Rough=%.2f Met=%.2f"),
+				PickedCol.R, PickedCol.G, PickedCol.B, PickedRough, PickedMet);
+		}
+		return;
+	}
+
+	switch (BrushSettings.ActiveTool)
+	{
+	case EIsrionPaintTool::Eyedropper:
+	{
+		FLinearColor PickedCol;
+		float PickedRough = 0.5f, PickedMet = 0.0f, PickedAO = 1.0f;
+		if (Canvas.SampleSurfaceAtHit(MeshCache, HitUV, PickedCol, PickedRough, PickedMet, PickedAO))
+		{
+			SetActiveColor(PickedCol);
+			BrushSettings.TargetRoughness = PickedRough;
+			BrushSettings.TargetMetallic = PickedMet;
+			BrushSettings.TargetAO = PickedAO;
+			StatusMessage = FString::Printf(TEXT("Цвет взят: Rough=%.2f Met=%.2f"), PickedRough, PickedMet);
+		}
+		break;
+	}
+	case EIsrionPaintTool::HairAutoMask:
+	{
+		const int32 FoundPx = Canvas.AutoDetectHairMaskByColor(MeshCache, HitUV, BrushSettings.ColorWandTolerance);
+		Canvas.SetShowHairMaskOverlay(true);
+		HairSettings.bRestrictToHairMask = true;
+		StatusMessage = FString::Printf(TEXT("Авто-маска волос: выделено %d пикс. (подсвечены розовым)."), FoundPx);
+		break;
+	}
+	case EIsrionPaintTool::FillUVIsland:
+		if (Canvas.FillUVIsland(MeshCache, HitTriIdx, BrushSettings))
+		{
+			StatusMessage = TEXT("UV-остров залит.");
+		}
+		else
+		{
+			StatusMessage = TEXT("Не удалось залить UV-остров.");
+		}
+		break;
+
+	case EIsrionPaintTool::FillColorWand:
+		if (Canvas.FillColorWand(MeshCache, HitUV, HitTriIdx, BrushSettings))
+		{
+			StatusMessage = TEXT("Связная область по цвету залита.");
+		}
+		else
+		{
+			StatusMessage = TEXT("Область по цвету не найдена.");
+		}
+		break;
+
+	case EIsrionPaintTool::FillMaterialSlot:
+		if (Canvas.FillMaterialSlot(MeshCache, BrushSettings))
+		{
+			StatusMessage = TEXT("Текущий слот материала залит.");
+		}
+		break;
+
+	default:
+	{
+		if (BrushSettings.ActiveTool == EIsrionPaintTool::CloneStamp && !bHasCloneSource)
+		{
+			StatusMessage = TEXT("Сначала задайте образец для штампа: зажмите Ctrl и кликните ЛКМ по чистому участку текстуры!");
+			return;
+		}
+		Canvas.BeginStroke();
+		bIsPainting = true;
+		bCloneAnchorSetForStroke = true;
+		CloneStrokeAnchorLocalPos = LocalPos;
+		LastStrokeLocalPos = LocalPos;
+		const FVector CloneOffset = bHasCloneSource ? (CloneSourceLocalPos - CloneStrokeAnchorLocalPos) : FVector::ZeroVector;
+		Canvas.ApplyBrushStroke3D(
+			MeshCache, LocalPos, LocalNorm, FVector::ZeroVector,
+			BrushSettings, bHasCloneSource, CloneOffset, bShiftDown);
+		break;
+	}
+	}
+}
+
+void UIsrionMeshPaintEditorMode::PaintStrokeTo(const FVector& TargetLocalPos, const FVector& TargetLocalNorm, bool bShiftDown)
+{
+	const FVector Delta3D = TargetLocalPos - LastStrokeLocalPos;
+	const float Dist = static_cast<float>(Delta3D.Size());
+	const float StepSize = FMath::Max(0.15f, BrushSettings.BrushRadiusCm * 0.30f);
+	const int32 Steps = FMath::Clamp(FMath::CeilToInt(Dist / StepSize), 1, 24);
+	const FVector CloneOffset = bHasCloneSource ? (CloneSourceLocalPos - CloneStrokeAnchorLocalPos) : FVector::ZeroVector;
+
+	for (int32 s = 1; s <= Steps; ++s)
+	{
+		const float T = static_cast<float>(s) / static_cast<float>(Steps);
+		const FVector P = FMath::Lerp(LastStrokeLocalPos, TargetLocalPos, T);
+		Canvas.ApplyBrushStroke3D(
+			MeshCache, P, TargetLocalNorm, Delta3D,
+			BrushSettings, bHasCloneSource, CloneOffset, bShiftDown);
+	}
+	LastStrokeLocalPos = TargetLocalPos;
+}
+
+void UIsrionMeshPaintEditorMode::Render(const FSceneView* View, FViewport* Viewport, FPrimitiveDrawInterface* PDI)
+{
+	Super::Render(View, Viewport, PDI);
+	if (View)
+	{
+		LastViewMatrices = View->ViewMatrices;
+		LastViewRect = View->UnconstrainedViewRect;
+		bHasLastView = true;
+	}
+	if (!TargetPreviewComp.IsValid() && Canvas.IsLoaded())
+	{
+		EnsurePreviewCompBound();
+		if (TargetPreviewComp.IsValid())
+		{
+			Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get());
+		}
+	}
+
+	if (!PDI)
+	{
+		return;
+	}
+
+	const FTransform TM = GetTargetWorldTransform();
+
+	if (bHasCloneSource)
+	{
+		const FVector WorldClone = TM.TransformPosition(CloneSourceLocalPos);
+		DrawWireStar(PDI, WorldClone, 2.2f, FLinearColor(0.05f, 0.95f, 1.0f), SDPG_Foreground);
+	}
+
+	if (bHoverHitValid)
+	{
+		const FVector WorldPos = TM.TransformPosition(HoverLocalPos);
+		const FVector WorldNorm = TM.TransformVectorNoScale(HoverLocalNorm).GetSafeNormal();
+		FVector Axis1, Axis2;
+		WorldNorm.FindBestAxisVectors(Axis1, Axis2);
+
+		FLinearColor RingCol = BrushSettings.PaintColor;
+		if (BrushSettings.ActiveTool == EIsrionPaintTool::CloneStamp)      { RingCol = FLinearColor(0.05f, 0.95f, 1.0f); }
+		else if (BrushSettings.ActiveTool == EIsrionPaintTool::HealInpaint) { RingCol = FLinearColor(0.25f, 1.0f, 0.45f); }
+		else if (BrushSettings.ActiveTool == EIsrionPaintTool::HairMaskBrush) { RingCol = FLinearColor(1.0f, 0.25f, 0.85f); }
+		else if (BrushSettings.ActiveTool == EIsrionPaintTool::EraseToBackup) { RingCol = FLinearColor(1.0f, 0.45f, 0.15f); }
+
+		const float Scale = static_cast<float>(TM.GetScale3D().GetMax());
+		DrawCircle(PDI, WorldPos + WorldNorm * 0.12f, Axis1, Axis2, RingCol, BrushSettings.BrushRadiusCm * Scale, 36, SDPG_Foreground, 0.0f);
+		PDI->DrawLine(WorldPos, WorldPos + WorldNorm * (BrushSettings.BrushRadiusCm * 0.45f * Scale), RingCol, SDPG_Foreground, 0.0f);
+	}
+}
+
+void UIsrionMeshPaintEditorMode::DrawHUD(FEditorViewportClient* ViewportClient, FViewport* Viewport, const FSceneView* View, FCanvas* CanvasHUD)
+{
+	Super::DrawHUD(ViewportClient, Viewport, View, CanvasHUD);
+	if (!CanvasHUD || !GEngine)
+	{
+		return;
+	}
+
+	UFont* Font = GEngine->GetSmallFont();
+	const FString HudLine = FString::Printf(
+		TEXT("Isrion Mesh Paint | R=%.1f см  Сила=%.0f%% | ЛКМ: Рисовать | Alt+ЛКМ: Камера | Shift+ЛКМ: Пипетка | Ctrl+ЛКМ: Штамп | [/]: Размер | Ctrl+Z/S"),
+		BrushSettings.BrushRadiusCm, BrushSettings.BrushStrength * 100.0f);
+	FCanvasTextItem TextItem(FVector2D(16.0, CanvasHUD->GetRenderTarget()->GetSizeXY().Y - 34.0), FText::FromString(HudLine), Font, FLinearColor(0.95f, 0.95f, 0.95f));
+	TextItem.EnableShadow(FLinearColor::Black);
+	CanvasHUD->DrawItem(TextItem);
+}
+
+bool UIsrionMeshPaintEditorMode::MouseMove(FEditorViewportClient* ViewportClient, FViewport* Viewport, int32 x, int32 y)
+{
+	if (bIsPainting && ViewportClient && Viewport)
+	{
+		if (!Viewport->KeyState(EKeys::LeftMouseButton))
+		{
+			bIsPainting = false;
+			bCloneAnchorSetForStroke = false;
+			Canvas.EndStroke();
+			Viewport->CaptureMouse(false);
+			ViewportClient->Invalidate();
+			return false;
+		}
+		bHoverHitValid = RaycastScreenPos(ViewportClient, x, y, HoverLocalPos, HoverLocalNorm, HoverUV, HoverTriIdx);
+		if (bHoverHitValid)
+		{
+			const bool bShiftDown = Viewport->KeyState(EKeys::LeftShift) || Viewport->KeyState(EKeys::RightShift);
+			PaintStrokeTo(HoverLocalPos, HoverLocalNorm, bShiftDown);
+		}
+		ViewportClient->Invalidate();
+		return true;
+	}
+
+	bHoverHitValid = RaycastScreenPos(ViewportClient, x, y, HoverLocalPos, HoverLocalNorm, HoverUV, HoverTriIdx);
+	if (ViewportClient)
+	{
+		ViewportClient->Invalidate();
+	}
+	return false;
+}
+
+bool UIsrionMeshPaintEditorMode::CapturedMouseMove(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY)
+{
+	if (!InViewportClient || !InViewport || !bIsPainting)
+	{
+		return false;
+	}
+	if (!InViewport->KeyState(EKeys::LeftMouseButton))
+	{
+		bIsPainting = false;
+		bCloneAnchorSetForStroke = false;
+		Canvas.EndStroke();
+		InViewport->CaptureMouse(false);
+		InViewportClient->Invalidate();
+		return false;
+	}
+
+	bHoverHitValid = RaycastScreenPos(InViewportClient, InMouseX, InMouseY, HoverLocalPos, HoverLocalNorm, HoverUV, HoverTriIdx);
+	if (bHoverHitValid)
+	{
+		const bool bShiftDown = InViewport->KeyState(EKeys::LeftShift) || InViewport->KeyState(EKeys::RightShift);
+		PaintStrokeTo(HoverLocalPos, HoverLocalNorm, bShiftDown);
+	}
+	InViewportClient->Invalidate();
+	return true;
+}
+
+bool UIsrionMeshPaintEditorMode::InputKey(FEditorViewportClient* ViewportClient, FViewport* Viewport, FKey Key, EInputEvent Event)
+{
+	if (!ViewportClient || !Viewport)
+	{
+		return false;
+	}
+
+	const bool bAltDown = Viewport->KeyState(EKeys::LeftAlt) || Viewport->KeyState(EKeys::RightAlt);
+	const bool bCtrlDown = Viewport->KeyState(EKeys::LeftControl) || Viewport->KeyState(EKeys::RightControl);
+	const bool bShiftDown = Viewport->KeyState(EKeys::LeftShift) || Viewport->KeyState(EKeys::RightShift);
+
+	if (Event == IE_Pressed && bCtrlDown && !bAltDown)
+	{
+		if (Key == EKeys::Z)
+		{
+			if (bShiftDown ? Redo() : Undo()) { return true; }
+		}
+		else if (Key == EKeys::Y)
+		{
+			if (Redo()) { return true; }
+		}
+		else if (Key == EKeys::S)
+		{
+			FString Msg;
+			SavePaintedTextures(Msg);
+			return true;
+		}
+	}
+
+	if (Event == IE_Pressed && !bAltDown && !bCtrlDown)
+	{
+		if (Key == EKeys::LeftBracket)
+		{
+			BrushSettings.BrushRadiusCm = FMath::Max(0.2f, BrushSettings.BrushRadiusCm * 0.85f);
+			ViewportClient->Invalidate();
+			return true;
+		}
+		if (Key == EKeys::RightBracket)
+		{
+			BrushSettings.BrushRadiusCm = FMath::Min(50.0f, BrushSettings.BrushRadiusCm * 1.18f);
+			ViewportClient->Invalidate();
+			return true;
+		}
+	}
+
+	if (Key == EKeys::LeftMouseButton)
+	{
+		// Keep Alt+LMB free for standard UE camera orbit!
+		if (bAltDown && !bIsPainting)
+		{
+			return false;
+		}
+
+		if (Event == IE_Pressed)
+		{
+			const int32 MX = Viewport->GetMouseX();
+			const int32 MY = Viewport->GetMouseY();
+			if (RaycastScreenPos(ViewportClient, MX, MY, HoverLocalPos, HoverLocalNorm, HoverUV, HoverTriIdx))
+			{
+				bHoverHitValid = true;
+				HandlePrimaryPress(HoverLocalPos, HoverLocalNorm, HoverUV, HoverTriIdx, bShiftDown, bCtrlDown);
+				if (bIsPainting)
+				{
+					Viewport->CaptureMouse(true);
+				}
+				ViewportClient->Invalidate();
+				return true;
+			}
+		}
+		else if (Event == IE_Released && bIsPainting)
+		{
+			bIsPainting = false;
+			bCloneAnchorSetForStroke = false;
+			Canvas.EndStroke();
+			Viewport->CaptureMouse(false);
+			ViewportClient->Invalidate();
+			return true;
+		}
+	}
+
+	return false;
+}
+
+#undef LOCTEXT_NAMESPACE

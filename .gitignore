@@ -1,0 +1,13 @@
+# Unreal Engine plugin build artifacts
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+.vs/
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.tmp
+*.log
+.work-report/section.tmp.md
