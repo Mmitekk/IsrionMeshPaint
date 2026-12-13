@@ -192,25 +192,60 @@ int32 UIsrionMeshPaintInspectCommandlet::Main(const FString& Params)
 	const bool bRedoneChanged = (Canvas.GetBaseColorBuffer() != OrigBC);
 	Canvas.Undo();
 
-	// Test HealInpaint + CloneStamp + FillUVIsland
+	// Test soft falloff (0.95) to ensure SmoothStep bounds are never inverted
+	Brush.ActiveTool = EIsrionPaintTool::Brush;
+	Brush.BrushFalloff = 0.95f;
+	const bool bSoftPainted = Canvas.ApplyBrushStroke3D(SMCache, HitPos, HitNorm, FVector::ZeroVector, Brush, false, FVector::ZeroVector, false);
+	const bool bSoftChanged = (Canvas.GetBaseColorBuffer() != OrigBC);
+	Canvas.Undo();
+	Brush.BrushFalloff = 0.45f;
+
+	// Test HealInpaint + SmudgeBlur + CloneStamp + FillUVIsland + FillColorWand + FillMaterialSlot + HairMaskBrush + HairStrandBrush
 	Brush.ActiveTool = EIsrionPaintTool::HealInpaint;
 	const bool bHealed = Canvas.ApplyBrushStroke3D(SMCache, HitPos, HitNorm, FVector::ZeroVector, Brush, false, FVector::ZeroVector, false);
 	Canvas.Undo();
+
+	Brush.ActiveTool = EIsrionPaintTool::SmudgeBlur;
+	const bool bSmudged = Canvas.ApplyBrushStroke3D(SMCache, HitPos, HitNorm, FVector::ZeroVector, Brush, false, FVector::ZeroVector, false);
+	Canvas.Undo();
+
+	Brush.ActiveTool = EIsrionPaintTool::CloneStamp;
+	const bool bCloned = Canvas.ApplyBrushStroke3D(SMCache, HitPos, HitNorm, FVector::ZeroVector, Brush, true, FVector(2.0f, 0.0f, 2.0f), false);
+	Canvas.Undo();
+
 	Brush.ActiveTool = EIsrionPaintTool::FillUVIsland;
 	const bool bFilledIsland = Canvas.FillUVIsland(SMCache, SampleTriIdx, Brush);
 	Canvas.Undo();
 
-	UE_LOG(LogTemp, Display, TEXT("[IsrionMeshPaintInspect] SM Paint=%d Changed=%d Sampled=(G=%.2f,R=%.2f,M=%.2f) Undo=%d ExactRestore=%d Redo=%d(%d) Heal=%d FillUV=%d"),
-		bPainted ? 1 : 0, bChangedAfterPaint ? 1 : 0, SampledCol.G, SampledR, SampledM,
-		bUndoOk ? 1 : 0, bRestoredExact ? 1 : 0, bRedoOk ? 1 : 0, bRedoneChanged ? 1 : 0,
-		bHealed ? 1 : 0, bFilledIsland ? 1 : 0);
+	Brush.ActiveTool = EIsrionPaintTool::FillColorWand;
+	const bool bFilledWand = Canvas.FillColorWand(SMCache, HitUV, SampleTriIdx, Brush);
+	Canvas.Undo();
 
-	if (!bPainted || !bChangedAfterPaint || !bUndoOk || !bRestoredExact || !bRedoOk || !bRedoneChanged || !bFilledIsland)
+	const bool bFilledSlot = Canvas.FillMaterialSlot(SMCache, Brush);
+	Canvas.Undo();
+
+	Brush.ActiveTool = EIsrionPaintTool::HairStrandBrush;
+	const bool bHairStrand = Canvas.ApplyBrushStroke3D(SMCache, HitPos, HitNorm, FVector::ZeroVector, Brush, false, FVector::ZeroVector, false);
+	Canvas.Undo();
+
+	const bool bRMParamOk = (SMSlots.Num() > 0 && SMSlots[0].RMParamName != NAME_None);
+
+	UE_LOG(LogTemp, Display, TEXT("[IsrionMeshPaintInspect] SM Paint=%d Soft=%d(%d) RMParam=%s(%d) Changed=%d Sampled=(G=%.2f,R=%.2f,M=%.2f) Undo=%d Exact=%d Redo=%d(%d) Heal=%d Smudge=%d Clone=%d FillUV=%d Wand=%d Slot=%d Strand=%d"),
+		bPainted ? 1 : 0, bSoftPainted ? 1 : 0, bSoftChanged ? 1 : 0,
+		SMSlots.Num() > 0 ? *SMSlots[0].RMParamName.ToString() : TEXT("None"), bRMParamOk ? 1 : 0,
+		bChangedAfterPaint ? 1 : 0, SampledCol.G, SampledR, SampledM,
+		bUndoOk ? 1 : 0, bRestoredExact ? 1 : 0, bRedoOk ? 1 : 0, bRedoneChanged ? 1 : 0,
+		bHealed ? 1 : 0, bSmudged ? 1 : 0, bCloned ? 1 : 0,
+		bFilledIsland ? 1 : 0, bFilledWand ? 1 : 0, bFilledSlot ? 1 : 0, bHairStrand ? 1 : 0);
+
+	if (!bPainted || !bSoftPainted || !bSoftChanged || !bRMParamOk || !bChangedAfterPaint
+		|| !bUndoOk || !bRestoredExact || !bRedoOk || !bRedoneChanged
+		|| !bFilledIsland || !bFilledWand || !bFilledSlot || !bSmudged || !bCloned || !bHairStrand)
 	{
 		bAllPass = false;
 	}
 
-	// 2. SkeletalMesh Cache & Painting
+	// 2. SkeletalMesh Cache & DressCloth Painting (Slot 3 on SKM_Lucia_Body_WithLegs_Rigged_F78E_B155)
 	USkeletalMesh* BodySKM = LoadObject<USkeletalMesh>(nullptr, *SKMPath);
 	if (BodySKM)
 	{
@@ -218,9 +253,54 @@ int32 UIsrionMeshPaintInspectCommandlet::Main(const FString& Params)
 		const bool bSKMBuilt = SKMCache.BuildFromSkeletalMesh(BodySKM);
 		TArray<FIsrionMaterialSlotTextures> SKMSlots;
 		FIsrionTextureCanvas::DiscoverMaterialSlots(BodySKM, SKMSlots);
-		UE_LOG(LogTemp, Display, TEXT("[IsrionMeshPaintInspect] SkeletalMesh Built=%d Tris=%d Slots=%d"),
-			bSKMBuilt ? 1 : 0, SKMCache.GetTriangles().Num(), SKMSlots.Num());
-		if (!bSKMBuilt || SKMCache.GetTriangles().Num() < 100)
+
+		bool bSKMDressPaintOk = true;
+		if (bSKMBuilt && SKMSlots.Num() > 3)
+		{
+			FIsrionTextureCanvas SKMCanvas;
+			FString SKMLoadMsg;
+			const bool bLoadedDress = SKMCanvas.LoadSlot(BodySKM, SKMSlots[3], SKMLoadMsg);
+			int32 DressTriIdx = INDEX_NONE;
+			for (int32 i = 0; i < SKMCache.GetTriangles().Num(); ++i)
+			{
+				if (SKMCache.GetTriangles()[i].MaterialIndex == 3)
+				{
+					DressTriIdx = i;
+					break;
+				}
+			}
+			if (bLoadedDress && DressTriIdx != INDEX_NONE)
+			{
+				const FIsrionPaintTri& DT = SKMCache.GetTriangles()[DressTriIdx];
+				const FVector DPos = FVector((DT.Pos[0] + DT.Pos[1] + DT.Pos[2]) / 3.0f);
+				const FVector DNorm = FVector(DT.FaceNormal);
+				const FVector2D DUV = FVector2D((DT.UV[0] + DT.UV[1] + DT.UV[2]) / 3.0f);
+				FIsrionMeshPaintBrushSettings DB;
+				DB.ActiveTool = EIsrionPaintTool::Brush;
+				DB.BrushRadiusCm = 6.0f;
+				DB.BrushStrength = 1.0f;
+				DB.PaintColor = FLinearColor(0.05f, 0.25f, 0.90f, 1.0f);
+				const TArray<FColor> OrigDressBC = SKMCanvas.GetBaseColorBuffer();
+				const bool bDressBrush = SKMCanvas.ApplyBrushStroke3D(SKMCache, DPos, DNorm, FVector::ZeroVector, DB, false, FVector::ZeroVector, false);
+				const bool bDressChanged = (SKMCanvas.GetBaseColorBuffer() != OrigDressBC);
+				const bool bDressUndo = SKMCanvas.Undo() && (SKMCanvas.GetBaseColorBuffer() == OrigDressBC);
+				const bool bDressWand = SKMCanvas.FillColorWand(SKMCache, DUV, DressTriIdx, DB);
+				SKMCanvas.Undo();
+				const bool bDressRMOk = (SKMSlots[3].RMParamName != NAME_None);
+				UE_LOG(LogTemp, Display, TEXT("[IsrionMeshPaintInspect] SKM Dress Slot3: Loaded=%d RMParam=%s(%d) Brush=%d Changed=%d UndoExact=%d Wand=%d"),
+					bLoadedDress ? 1 : 0, *SKMSlots[3].RMParamName.ToString(), bDressRMOk ? 1 : 0,
+					bDressBrush ? 1 : 0, bDressChanged ? 1 : 0, bDressUndo ? 1 : 0, bDressWand ? 1 : 0);
+				bSKMDressPaintOk = bDressBrush && bDressChanged && bDressUndo && bDressWand && bDressRMOk;
+			}
+			else
+			{
+				bSKMDressPaintOk = false;
+			}
+		}
+
+		UE_LOG(LogTemp, Display, TEXT("[IsrionMeshPaintInspect] SkeletalMesh Built=%d Tris=%d Slots=%d DressPaintOk=%d"),
+			bSKMBuilt ? 1 : 0, SKMCache.GetTriangles().Num(), SKMSlots.Num(), bSKMDressPaintOk ? 1 : 0);
+		if (!bSKMBuilt || SKMCache.GetTriangles().Num() < 100 || !bSKMDressPaintOk)
 		{
 			bAllPass = false;
 		}

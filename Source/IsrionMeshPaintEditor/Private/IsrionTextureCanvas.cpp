@@ -515,7 +515,17 @@ bool FIsrionPaintMeshCache::RaycastMesh(
 	const FIsrionPaintTri& HitTri = Triangles[BestTri];
 	const float W = 1.0f - BestU - BestV;
 	OutHitPos = FVector(HitTri.Pos[0] * W + HitTri.Pos[1] * BestU + HitTri.Pos[2] * BestV);
-	OutHitNormal = FVector((HitTri.Normal[0] * W + HitTri.Normal[1] * BestU + HitTri.Normal[2] * BestV).GetSafeNormal());
+	FVector3f SmoothNorm = (HitTri.Normal[0] * W + HitTri.Normal[1] * BestU + HitTri.Normal[2] * BestV).GetSafeNormal();
+	if (SmoothNorm.IsNearlyZero())
+	{
+		SmoothNorm = HitTri.FaceNormal;
+	}
+	// Ensure hit normal matches geometric FaceNormal hemisphere so bSurfaceNormalCheck never rejects the clicked triangle
+	if (FVector3f::DotProduct(SmoothNorm, HitTri.FaceNormal) < 0.0f)
+	{
+		SmoothNorm = HitTri.FaceNormal;
+	}
+	OutHitNormal = FVector(SmoothNorm);
 	const FVector2f UV = HitTri.UV[0] * W + HitTri.UV[1] * BestU + HitTri.UV[2] * BestV;
 	OutHitUV = FVector2D(UV.X - FMath::FloorToFloat(UV.X), UV.Y - FMath::FloorToFloat(UV.Y));
 	OutTriIndex = BestTri;
@@ -594,7 +604,7 @@ void FIsrionTextureCanvas::DiscoverMaterialSlots(UObject* MeshAsset, TArray<FIsr
 					Info.NormalTex = T2D;
 					Info.NormalParamName = TP.ParameterInfo.Name;
 				}
-				else if (PName == TEXT("rm") || PName.Contains(TEXT("rmmap")) || PName.Contains(TEXT("_rm")) || PName.Contains(TEXT("orm")) || PName.Contains(TEXT("arm")) || PName.Contains(TEXT("roughnessmetallic")))
+				else if (PName == TEXT("rm") || PName.Contains(TEXT("rmmap")) || PName.Contains(TEXT("_rm")) || PName.Contains(TEXT("orm")) || PName.Contains(TEXT("arm")) || PName.Contains(TEXT("roughnessmetallic")) || PName.Contains(TEXT("metallicroughness")))
 				{
 					Info.RMTex = T2D;
 					Info.RMParamName = TP.ParameterInfo.Name;
@@ -1202,7 +1212,11 @@ bool FIsrionTextureCanvas::CreateWorkingCopy(UObject* MeshAsset, int32 SlotIndex
 
 void FIsrionTextureCanvas::DestroyLivePreviewTextures()
 {
-	LivePreviewMID.Reset();
+	LivePreviewMIDs.Reset();
+	AttachedSlotIndices.Reset();
+	AttachedNormalParamNames.Reset();
+	SharedBaseColorSlots.Reset();
+	bLiveNormalBound = false;
 	LiveBaseColorTex.Reset();
 	LiveRMTex.Reset();
 	LiveNormalTex.Reset();
@@ -1328,7 +1342,27 @@ UMaterial* FIsrionTextureCanvas::GetOrCreatePreviewMasterMaterial()
 	return MasterMat;
 }
 
-void FIsrionTextureCanvas::AttachLivePreviewToComponent(UMeshComponent* PreviewComp)
+void FIsrionTextureCanvas::BindLiveNormalOnActiveMIDs()
+{
+	if (bLiveNormalBound || !LiveNormalTex.IsValid())
+	{
+		return;
+	}
+	for (int32 i = 0; i < LivePreviewMIDs.Num(); ++i)
+	{
+		if (UMaterialInstanceDynamic* MID = LivePreviewMIDs[i].Get())
+		{
+			const FName NormParam = AttachedNormalParamNames.IsValidIndex(i) ? AttachedNormalParamNames[i] : NAME_None;
+			if (NormParam != NAME_None)
+			{
+				MID->SetTextureParameterValue(NormParam, LiveNormalTex.Get());
+			}
+		}
+	}
+	bLiveNormalBound = true;
+}
+
+void FIsrionTextureCanvas::AttachLivePreviewToComponent(UMeshComponent* PreviewComp, const TArray<FIsrionMaterialSlotTextures>& AllSlots)
 {
 	DetachLivePreviewFromComponent(AttachedPreviewComp.Get());
 	if (!PreviewComp || !IsLoaded() || !LiveBaseColorTex.IsValid())
@@ -1336,73 +1370,107 @@ void FIsrionTextureCanvas::AttachLivePreviewToComponent(UMeshComponent* PreviewC
 		return;
 	}
 
-	UMaterialInterface* BaseMatForMID = nullptr;
-	const bool bUseOriginalMI =
-		CurrentSlot.Material.IsValid() &&
-		CurrentSlot.Material->IsA<UMaterialInstance>() &&
-		CurrentSlot.BaseColorParamName != NAME_None;
+	SharedBaseColorSlots.Reset();
+	SharedBaseColorSlots.Add(CurrentSlot.SlotIndex);
 
-	if (bUseOriginalMI)
+	// Collect CurrentSlot plus any sibling slot sharing the exact same BaseColorTex (e.g. Lucia Body Slot 0 + DressCloth Slot 3)
+	TArray<FIsrionMaterialSlotTextures> SlotsToBind;
+	SlotsToBind.Add(CurrentSlot);
+	for (const FIsrionMaterialSlotTextures& Other : AllSlots)
 	{
-		BaseMatForMID = CurrentSlot.Material.Get();
-	}
-	else
-	{
-		BaseMatForMID = GetOrCreatePreviewMasterMaterial();
-	}
-
-	if (!BaseMatForMID)
-	{
-		return;
-	}
-
-	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMatForMID, GetTransientPackage());
-	if (!MID)
-	{
-		return;
-	}
-
-	if (bUseOriginalMI)
-	{
-		if (CurrentSlot.BaseColorParamName != NAME_None && LiveBaseColorTex.IsValid())
+		if (Other.SlotIndex != CurrentSlot.SlotIndex
+			&& CurrentSlot.BaseColorTex.IsValid()
+			&& Other.BaseColorTex.Get() == CurrentSlot.BaseColorTex.Get())
 		{
-			MID->SetTextureParameterValue(CurrentSlot.BaseColorParamName, LiveBaseColorTex.Get());
-		}
-		if (CurrentSlot.RMParamName != NAME_None && LiveRMTex.IsValid())
-		{
-			MID->SetTextureParameterValue(CurrentSlot.RMParamName, LiveRMTex.Get());
-		}
-		if (CurrentSlot.NormalParamName != NAME_None && LiveNormalTex.IsValid())
-		{
-			MID->SetTextureParameterValue(CurrentSlot.NormalParamName, LiveNormalTex.Get());
+			SlotsToBind.Add(Other);
+			SharedBaseColorSlots.Add(Other.SlotIndex);
 		}
 	}
-	else
+
+	bLiveNormalBound = false;
+	for (const FIsrionMaterialSlotTextures& Slot : SlotsToBind)
 	{
-		if (LiveBaseColorTex.IsValid()) { MID->SetTextureParameterValue(TEXT("BaseColorMap"), LiveBaseColorTex.Get()); }
-		if (LiveRMTex.IsValid())        { MID->SetTextureParameterValue(TEXT("RMMap"), LiveRMTex.Get()); }
-		if (LiveNormalTex.IsValid())    { MID->SetTextureParameterValue(TEXT("NormalMap"), LiveNormalTex.Get()); }
+		UMaterialInterface* BaseMatForMID = nullptr;
+		const bool bUseOriginalMI =
+			Slot.Material.IsValid() &&
+			Slot.Material->IsA<UMaterialInstance>() &&
+			Slot.BaseColorParamName != NAME_None;
+
+		if (bUseOriginalMI)
+		{
+			BaseMatForMID = Slot.Material.Get();
+		}
+		else
+		{
+			BaseMatForMID = GetOrCreatePreviewMasterMaterial();
+		}
+
+		if (!BaseMatForMID)
+		{
+			continue;
+		}
+
+		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMatForMID, GetTransientPackage());
+		if (!MID)
+		{
+			continue;
+		}
+
+		FName NormParamName = NAME_None;
+		if (bUseOriginalMI)
+		{
+			if (Slot.BaseColorParamName != NAME_None && LiveBaseColorTex.IsValid())
+			{
+				MID->SetTextureParameterValue(Slot.BaseColorParamName, LiveBaseColorTex.Get());
+			}
+			const FName EffectiveRMParam = (Slot.RMParamName != NAME_None) ? Slot.RMParamName : Slot.RoughnessParamName;
+			if (EffectiveRMParam != NAME_None && LiveRMTex.IsValid())
+			{
+				MID->SetTextureParameterValue(EffectiveRMParam, LiveRMTex.Get());
+			}
+			// Keep original BC5 normal map untouched until normals are actually edited (HairStudio / HairStrandBrush)
+			NormParamName = Slot.NormalParamName;
+		}
+		else
+		{
+			if (LiveBaseColorTex.IsValid()) { MID->SetTextureParameterValue(TEXT("BaseColorMap"), LiveBaseColorTex.Get()); }
+			if (LiveRMTex.IsValid())        { MID->SetTextureParameterValue(TEXT("RMMap"), LiveRMTex.Get()); }
+			if (LiveNormalTex.IsValid())    { MID->SetTextureParameterValue(TEXT("NormalMap"), LiveNormalTex.Get()); }
+			NormParamName = TEXT("NormalMap");
+		}
+
+		LivePreviewMIDs.Add(TStrongObjectPtr<UMaterialInstanceDynamic>(MID));
+		AttachedSlotIndices.Add(Slot.SlotIndex);
+		AttachedNormalParamNames.Add(NormParamName);
+		PreviewComp->SetMaterial(Slot.SlotIndex, MID);
 	}
 
-	LivePreviewMID = TStrongObjectPtr<UMaterialInstanceDynamic>(MID);
 	AttachedPreviewComp = PreviewComp;
-	AttachedSlotIndex = CurrentSlot.SlotIndex;
-
-	PreviewComp->SetMaterial(AttachedSlotIndex, MID);
 	PreviewComp->MarkRenderStateDirty();
 }
 
 void FIsrionTextureCanvas::DetachLivePreviewFromComponent(UMeshComponent* PreviewComp)
 {
 	UMeshComponent* Comp = PreviewComp ? PreviewComp : AttachedPreviewComp.Get();
-	if (Comp && AttachedSlotIndex != INDEX_NONE)
+	if (Comp)
 	{
-		Comp->SetMaterial(AttachedSlotIndex, nullptr);
-		Comp->MarkRenderStateDirty();
+		for (int32 SlotIdx : AttachedSlotIndices)
+		{
+			if (SlotIdx != INDEX_NONE)
+			{
+				Comp->SetMaterial(SlotIdx, nullptr);
+			}
+		}
+		if (AttachedSlotIndices.Num() > 0)
+		{
+			Comp->MarkRenderStateDirty();
+		}
 	}
 	AttachedPreviewComp.Reset();
-	AttachedSlotIndex = INDEX_NONE;
-	LivePreviewMID.Reset();
+	AttachedSlotIndices.Reset();
+	AttachedNormalParamNames.Reset();
+	LivePreviewMIDs.Reset();
+	bLiveNormalBound = false;
 }
 
 void FIsrionTextureCanvas::SetShowHairMaskOverlay(bool bShow)
@@ -1739,10 +1807,20 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 	float HealRingMet = 0.0f;
 	int32 HealCount = 0;
 
+	const bool bMultiSharedSlots = SharedBaseColorSlots.Num() > 1;
+	auto IsSlotEditable = [&](int32 TriSlotIdx) -> bool
+	{
+		return bMultiSharedSlots ? SharedBaseColorSlots.Contains(TriSlotIdx) : (TriSlotIdx == CurrentSlot.SlotIndex);
+	};
+
 	TArray<int32> CandTris;
 	auto GatherAt = [&](const FVector& CenterPos, const FVector& CenterNorm) -> bool
 	{
-		MeshCache.GatherTrianglesInSphere(CenterPos, Settings.BrushRadiusCm, CurrentSlot.SlotIndex, CandTris);
+		MeshCache.GatherTrianglesInSphere(CenterPos, Settings.BrushRadiusCm, bMultiSharedSlots ? -1 : CurrentSlot.SlotIndex, CandTris);
+		if (bMultiSharedSlots)
+		{
+			CandTris.RemoveAll([&](int32 TID) { return !IsSlotEditable(MeshCache.GetTriangles()[TID].MaterialIndex); });
+		}
 		if (CandTris.Num() == 0)
 		{
 			return false;
@@ -1756,7 +1834,11 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 		if (Settings.ActiveTool == EIsrionPaintTool::HealInpaint)
 		{
 			TArray<int32> RingTris;
-			MeshCache.GatherTrianglesInSphere(CenterPos, Settings.BrushRadiusCm * 1.45f, CurrentSlot.SlotIndex, RingTris);
+			MeshCache.GatherTrianglesInSphere(CenterPos, Settings.BrushRadiusCm * 1.45f, bMultiSharedSlots ? -1 : CurrentSlot.SlotIndex, RingTris);
+			if (bMultiSharedSlots)
+			{
+				RingTris.RemoveAll([&](int32 TID) { return !IsSlotEditable(MeshCache.GetTriangles()[TID].MaterialIndex); });
+			}
 			FVector4f SumBC(0, 0, 0, 0);
 			float SumR = 0.0f, SumM = 0.0f;
 			HealCount = 0;
@@ -1809,20 +1891,18 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 			}
 		}
 
-		// Snapshot read-only copy for SmudgeBlur / CloneStamp so same-step pixels don't streak erratically
-		TArray<FColor> ReadCopyBC;
-		TArray<FColor> ReadCopyRM;
-		if (Settings.ActiveTool == EIsrionPaintTool::SmudgeBlur || Settings.ActiveTool == EIsrionPaintTool::CloneStamp)
-		{
-			ReadCopyBC = BaseColorPixels;
-			ReadCopyRM = RMPixels;
-		}
+		// Read-only reference buffer for SmudgeBlur / CloneStamp (zero 64MB per-substep allocation!)
+		const TArray<FColor>& ReadRefBC = (StrokePreBaseColor.Num() == BaseColorPixels.Num()) ? StrokePreBaseColor : BaseColorPixels;
 
-		// Clone Stamp UV lookup helper via mesh raycast/closest triangle
+		// Clone Stamp UV lookup helper via mesh closest triangle
 		TArray<int32> CloneTris;
 		if (Settings.ActiveTool == EIsrionPaintTool::CloneStamp && bHasCloneSource)
 		{
-			MeshCache.GatherTrianglesInSphere(CenterPos + CloneOffset3D, Settings.BrushRadiusCm * 1.2f, CurrentSlot.SlotIndex, CloneTris);
+			MeshCache.GatherTrianglesInSphere(CenterPos + CloneOffset3D, Settings.BrushRadiusCm * 1.35f, bMultiSharedSlots ? -1 : CurrentSlot.SlotIndex, CloneTris);
+			if (bMultiSharedSlots)
+			{
+				CloneTris.RemoveAll([&](int32 TID) { return !IsSlotEditable(MeshCache.GetTriangles()[TID].MaterialIndex); });
+			}
 		}
 
 		FIntRect LocalDirty(0, 0, 0, 0);
@@ -1834,7 +1914,7 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 			const FIsrionPaintTri& Tri = MeshCache.GetTriangles()[TID];
 			if (Settings.bSurfaceNormalCheck && !N3.IsNearlyZero())
 			{
-				if (FVector3f::DotProduct(Tri.FaceNormal, N3) < -0.15f)
+				if (FVector3f::DotProduct(Tri.FaceNormal, N3) < -0.25f)
 				{
 					continue;
 				}
@@ -1884,8 +1964,8 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 					const float BaryV = (V0.X * V2.Y - V2.X * V0.Y) * InvDenom;
 					const float BaryW = 1.0f - BaryU - BaryV;
 
-					// Allow tiny 1.5-texel margin across UV borders for seamless edges
-					const float TexelEps = 1.5f / static_cast<float>(FMath::Min(Width, Height));
+					// Allow small barycentric margin across UV seams so tiny Tripo triangles never drop out
+					const float TexelEps = FMath::Max(0.015f, 1.5f / static_cast<float>(FMath::Min(Width, Height)));
 					if (BaryU < -TexelEps || BaryV < -TexelEps || BaryW < -TexelEps)
 					{
 						continue;
@@ -1911,7 +1991,7 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 					const float DistNorm = FMath::Sqrt(DistSq) / FMath::Max(0.01f, Settings.BrushRadiusCm);
 					const float FalloffAlpha = (DistNorm <= InnerFrac)
 						? 1.0f
-						: FMath::SmoothStep(1.0f, InnerFrac, DistNorm);
+						: (1.0f - FMath::SmoothStep(InnerFrac, 1.0f, DistNorm));
 					const float Alpha = FMath::Clamp(Settings.BrushStrength * FalloffAlpha, 0.0f, 1.0f);
 					if (Alpha <= 0.001f)
 					{
@@ -1981,12 +2061,12 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 							{
 								const int32 SX = FMath::Clamp(TX + DX, 0, Width - 1);
 								const int32 SY = FMath::Clamp(TY + DY, 0, Height - 1);
-								Avg += FLinearColor(ReadCopyBC[SY * Width + SX]);
+								Avg += FLinearColor(ReadRefBC[SY * Width + SX]);
 								++Cnt;
 							}
 						}
 						Avg /= static_cast<float>(FMath::Max(1, Cnt));
-						const FLinearColor Cur(ReadCopyBC[PixelIdx]);
+						const FLinearColor Cur(BaseColorPixels[PixelIdx]);
 						BaseColorPixels[PixelIdx] = FMath::Lerp(Cur, Avg, Alpha * 0.65f).ToFColor(true);
 					}
 					else if (Settings.ActiveTool == EIsrionPaintTool::CloneStamp && bHasCloneSource && CloneTris.Num() > 0)
@@ -2002,17 +2082,37 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 							if (D2 < BestDistSq)
 							{
 								BestDistSq = D2;
-								BestCloneUV = (CT.UV[0] + CT.UV[1] + CT.UV[2]) / 3.0f;
+								const FVector3f E0 = CT.Pos[1] - CT.Pos[0];
+								const FVector3f E1 = CT.Pos[2] - CT.Pos[0];
+								const FVector3f Rel = TargetSample3D - CT.Pos[0];
+								const float D00 = FVector3f::DotProduct(E0, E0);
+								const float D01 = FVector3f::DotProduct(E0, E1);
+								const float D11 = FVector3f::DotProduct(E1, E1);
+								const float D20 = FVector3f::DotProduct(Rel, E0);
+								const float D21 = FVector3f::DotProduct(Rel, E1);
+								const float Det = D00 * D11 - D01 * D01;
+								if (FMath::Abs(Det) > 1e-6f)
+								{
+									const float BU = FMath::Clamp((D11 * D20 - D01 * D21) / Det, 0.0f, 1.0f);
+									const float BV = FMath::Clamp((D00 * D21 - D01 * D20) / Det, 0.0f, 1.0f - BU);
+									const float BW = 1.0f - BU - BV;
+									BestCloneUV = CT.UV[0] * BW + CT.UV[1] * BU + CT.UV[2] * BV;
+								}
+								else
+								{
+									BestCloneUV = (CT.UV[0] + CT.UV[1] + CT.UV[2]) / 3.0f;
+								}
 							}
 						}
 						const int32 CX = FMath::Clamp(FMath::FloorToInt((BestCloneUV.X - FMath::FloorToFloat(BestCloneUV.X)) * Width), 0, Width - 1);
 						const int32 CY = FMath::Clamp(FMath::FloorToInt((BestCloneUV.Y - FMath::FloorToFloat(BestCloneUV.Y)) * Height), 0, Height - 1);
-						const FLinearColor SrcCol(ReadCopyBC[CY * Width + CX]);
+						const FLinearColor SrcCol(ReadRefBC[CY * Width + CX]);
 						const FLinearColor CurCol(BaseColorPixels[PixelIdx]);
 						BaseColorPixels[PixelIdx] = FMath::Lerp(CurCol, SrcCol, Alpha).ToFColor(true);
 					}
 					else if (Settings.ActiveTool == EIsrionPaintTool::HairStrandBrush)
 					{
+						BindLiveNormalOnActiveMIDs();
 						// Paint crisp multi-bristle hair strand noise along flow direction
 						const float Phase = TX * Tri.FlowDirUV.Y - TY * Tri.FlowDirUV.X;
 						const float Bristle = IsrionCanvasHelpers::ValueNoise1D(Phase * 0.85f);
@@ -2157,11 +2257,13 @@ bool FIsrionTextureCanvas::FillUVIsland(const FIsrionPaintMeshCache& MeshCache, 
 		return false;
 	}
 	const int32 TargetIsland = MeshCache.GetTriangles()[HitTriIndex].UVIslandId;
+	const bool bMultiShared = SharedBaseColorSlots.Num() > 1;
 	BeginStroke();
 	TSet<int32> Visited;
 	for (const FIsrionPaintTri& Tri : MeshCache.GetTriangles())
 	{
-		if (Tri.MaterialIndex == CurrentSlot.SlotIndex && Tri.UVIslandId == TargetIsland)
+		const bool bSlotOk = bMultiShared ? SharedBaseColorSlots.Contains(Tri.MaterialIndex) : (Tri.MaterialIndex == CurrentSlot.SlotIndex);
+		if (bSlotOk && Tri.UVIslandId == TargetIsland)
 		{
 			RasterizeTriangleFlatFill(Tri, Width, Height, Settings, BaseColorPixels, RMPixels, Visited, StrokeDirtyRect);
 		}
@@ -2181,26 +2283,31 @@ bool FIsrionTextureCanvas::FillColorWand(const FIsrionPaintMeshCache& MeshCache,
 	const int32 SeedX = FMath::Clamp(FMath::FloorToInt(U * Width), 0, Width - 1);
 	const int32 SeedY = FMath::Clamp(FMath::FloorToInt(V * Height), 0, Height - 1);
 
-	const FLinearColor SeedColor(BaseColorPixels[SeedY * Width + SeedX]);
-	const float TolSq = FMath::Square(FMath::Clamp(Settings.ColorWandTolerance, 0.01f, 0.9f));
+	// Compare in perceptual sRGB [0..1] so ColorWandTolerance behaves uniformly on dark cloth/hair AND light skin!
+	const FColor SeedSRGB = BaseColorPixels[SeedY * Width + SeedX];
+	const float SeedR = SeedSRGB.R / 255.0f;
+	const float SeedG = SeedSRGB.G / 255.0f;
+	const float SeedB = SeedSRGB.B / 255.0f;
+	const float TolSq = FMath::Square(FMath::Clamp(Settings.ColorWandTolerance, 0.01f, 0.9f)) * 3.0f;
 
-	// Build allowed pixel mask from active material slot (or all if slot has triangles)
+	// Build allowed pixel mask from active material slot (plus shared-atlas sibling slots)
+	const bool bMultiShared = SharedBaseColorSlots.Num() > 1;
 	TArray<uint8> SlotMask;
 	SlotMask.Init(0, Width * Height);
 	bool bAnySlotTri = false;
-	TSet<int32> DummyVisited;
 	for (const FIsrionPaintTri& Tri : MeshCache.GetTriangles())
 	{
-		if (Tri.MaterialIndex != CurrentSlot.SlotIndex) { continue; }
+		const bool bSlotOk = bMultiShared ? SharedBaseColorSlots.Contains(Tri.MaterialIndex) : (Tri.MaterialIndex == CurrentSlot.SlotIndex);
+		if (!bSlotOk) { continue; }
 		bAnySlotTri = true;
 		const float MinU = FMath::Min3(Tri.UV[0].X, Tri.UV[1].X, Tri.UV[2].X);
 		const float MaxU = FMath::Max3(Tri.UV[0].X, Tri.UV[1].X, Tri.UV[2].X);
 		const float MinV = FMath::Min3(Tri.UV[0].Y, Tri.UV[1].Y, Tri.UV[2].Y);
 		const float MaxV = FMath::Max3(Tri.UV[0].Y, Tri.UV[1].Y, Tri.UV[2].Y);
-		const int32 X0 = FMath::FloorToInt(MinU * Width);
-		const int32 X1 = FMath::CeilToInt(MaxU * Width);
-		const int32 Y0 = FMath::FloorToInt(MinV * Height);
-		const int32 Y1 = FMath::CeilToInt(MaxV * Height);
+		const int32 X0 = FMath::FloorToInt(MinU * Width) - 1;
+		const int32 X1 = FMath::CeilToInt(MaxU * Width) + 1;
+		const int32 Y0 = FMath::FloorToInt(MinV * Height) - 1;
+		const int32 Y1 = FMath::CeilToInt(MaxV * Height) + 1;
 		if ((X1 - X0) > Width / 2 || (Y1 - Y0) > Height / 2) { continue; }
 		for (int32 RY = Y0; RY <= Y1; ++RY)
 		{
@@ -2220,6 +2327,7 @@ bool FIsrionTextureCanvas::FillColorWand(const FIsrionPaintMeshCache& MeshCache,
 	Queue.Reserve(4096);
 
 	const int32 SeedIdx = SeedY * Width + SeedX;
+	SlotMask[SeedIdx] = 1;
 	Visited[SeedIdx] = 1;
 	Queue.Add(SeedIdx);
 
@@ -2246,6 +2354,10 @@ bool FIsrionTextureCanvas::FillColorWand(const FIsrionPaintMeshCache& MeshCache,
 		{
 			RMPixels[Idx].B = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp(RMPixels[Idx].B / 255.0f, Settings.TargetMetallic, Alpha) * 255.0f), 0, 255));
 		}
+		if (Settings.bPaintAO)
+		{
+			RMPixels[Idx].R = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp(RMPixels[Idx].R / 255.0f, Settings.TargetAO, Alpha) * 255.0f), 0, 255));
+		}
 		ExpandDirtyRect(StrokeDirtyRect, CX, CY);
 
 		for (int32 d = 0; d < 4; ++d)
@@ -2257,8 +2369,11 @@ bool FIsrionTextureCanvas::FillColorWand(const FIsrionPaintMeshCache& MeshCache,
 			if (Visited[NIdx]) { continue; }
 			if (bAnySlotTri && !SlotMask[NIdx]) { continue; }
 
-			const FLinearColor NCol(BaseColorPixels[NIdx]);
-			const float DiffSq = FMath::Square(NCol.R - SeedColor.R) + FMath::Square(NCol.G - SeedColor.G) + FMath::Square(NCol.B - SeedColor.B);
+			const FColor NSRGB = BaseColorPixels[NIdx];
+			const float DR = (NSRGB.R / 255.0f) - SeedR;
+			const float DG = (NSRGB.G / 255.0f) - SeedG;
+			const float DB = (NSRGB.B / 255.0f) - SeedB;
+			const float DiffSq = DR * DR + DG * DG + DB * DB;
 			if (DiffSq <= TolSq)
 			{
 				Visited[NIdx] = 1;
@@ -2304,8 +2419,11 @@ int32 FIsrionTextureCanvas::AutoDetectHairMaskByColor(const FIsrionPaintMeshCach
 	const float V = SeedUV.Y - FMath::FloorToFloat(static_cast<float>(SeedUV.Y));
 	const int32 SeedX = FMath::Clamp(FMath::FloorToInt(U * Width), 0, Width - 1);
 	const int32 SeedY = FMath::Clamp(FMath::FloorToInt(V * Height), 0, Height - 1);
-	const FLinearColor SeedColor(BackupBaseColor[SeedY * Width + SeedX]);
-	const float TolSq = FMath::Square(FMath::Clamp(ColorTolerance, 0.02f, 0.6f));
+	const FColor SeedSRGB = BackupBaseColor[SeedY * Width + SeedX];
+	const float SeedR = SeedSRGB.R / 255.0f;
+	const float SeedG = SeedSRGB.G / 255.0f;
+	const float SeedB = SeedSRGB.B / 255.0f;
+	const float TolSq = FMath::Square(FMath::Clamp(ColorTolerance, 0.02f, 0.6f)) * 3.0f;
 
 	TArray<uint8> Visited;
 	Visited.Init(0, Width * Height);
@@ -2331,8 +2449,11 @@ int32 FIsrionTextureCanvas::AutoDetectHairMaskByColor(const FIsrionPaintMeshCach
 			if (NX < 0 || NX >= Width || NY < 0 || NY >= Height) { continue; }
 			const int32 NIdx = NY * Width + NX;
 			if (Visited[NIdx]) { continue; }
-			const FLinearColor NCol(BackupBaseColor[NIdx]);
-			const float DiffSq = FMath::Square(NCol.R - SeedColor.R) + FMath::Square(NCol.G - SeedColor.G) + FMath::Square(NCol.B - SeedColor.B);
+			const FColor NSRGB = BackupBaseColor[NIdx];
+			const float DR = (NSRGB.R / 255.0f) - SeedR;
+			const float DG = (NSRGB.G / 255.0f) - SeedG;
+			const float DB = (NSRGB.B / 255.0f) - SeedB;
+			const float DiffSq = DR * DR + DG * DG + DB * DB;
 			if (DiffSq <= TolSq)
 			{
 				Visited[NIdx] = 1;
@@ -2557,6 +2678,10 @@ bool FIsrionTextureCanvas::ApplyHairStudioEffect(const FIsrionPaintMeshCache& Me
 		}
 	}
 
+	if (Settings.NormalStrandStrength > 0.01f && ModifiedCount > 0)
+	{
+		BindLiveNormalOnActiveMIDs();
+	}
 	EndStroke();
 
 	OutMessage = FString::Printf(TEXT("Синтез волос применён к %d пикселям (глянец=%.2f, частота=%.0f, 3D-поток=%s)."),
@@ -2745,7 +2870,9 @@ UMaterialInterface* FIsrionTextureCanvas::UpgradeToRealisticHairMaterial(UObject
 		CurrentSlot.NormalParamName = TEXT("NormalMap");
 		if (UMeshComponent* Comp = AttachedPreviewComp.Get())
 		{
-			AttachLivePreviewToComponent(Comp);
+			TArray<FIsrionMaterialSlotTextures> SingleSlot;
+			SingleSlot.Add(CurrentSlot);
+			AttachLivePreviewToComponent(Comp, SingleSlot);
 		}
 		OutMessage = FString::Printf(TEXT("Назначен анизотропный шейдер волос: %s"), *NewMI->GetName());
 	}

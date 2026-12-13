@@ -1,8 +1,8 @@
 <!-- work-report
 scope: IsrionMeshPaint
 root: C:\UE\KingdomOfIsrion\Plugins\IsrionMeshPaint
-updated: 2026-12-13T08:20:27.328Z
-status: UE 5.9: исправлены краши/кнопки покраски и волос, сделаны чёрные глаза и high-detail голова Люсии (PASS)
+updated: 2026-12-13T22:10:36.598Z
+status: UE 5.9 v1.1.0: исправлены кисть, курсор, PBR MetallicRoughnessTexture, общий атлас Body+DressCloth (ALL CHECKS PASS)
 -->
 
 <!-- stage-list
@@ -10,28 +10,29 @@ status: UE 5.9: исправлены краши/кнопки покраски и
 [done] Инструменты покраски, бэкапа и Студия волос — реализованы 2-вкладочный UI («Кисть и PBR» | «Волосы»), клон-штамп, лечение пятен Tripo, заливка UV-островов и по цвету, палитра/пипетка, бэкап/откат/рабочая копия, бесшовный 3D-синтез прядей волос и генератор Anisotropic-материала M_IsrionHair_Master
 [done] Удаление пластин ресниц Люсии и автотесты — удалены 300 вершин пластин ресниц в Lucia_Body_WithLegs, выполнен чистый реимпорт в UE5, пройдены IsrionMeshPaintInspect и AutoRigInspect (20/20 PASS)
 [todo] Живая приёмка в UE 5.8 — закрасить пятна на Lucia_Body_WithLegs и применить вкладку «Волосы» к волосам Люсии в окне редактора, при необходимости переригать SKM_Lucia_Body_WithLegs с очищенными ресницами
+[done] Исправление всех инструментов кисти, PBR и покраски платья (v1.1.0, UE 5.9) — убрана блокировка курсора `CaptureMouse(true)`, исправлен `SmoothStep`, добавлено распознавание `MetallicRoughnessTexture`, объединены слоты с общим атласом (`Body` + `DressCloth`), переведён рейкаст на `GetCursorWorldLocationFromMousePos()` и sRGB-сравнение в `FillColorWand`
 -->
 
 # IsrionMeshPaint — плагин покраски мешей и волос (UE 5.8)
 
-_Обновлено: 2026-12-13 13:20 · Статус: UE 5.9: исправлены краши/кнопки покраски и волос, сделаны чёрные глаза и high-detail голова Люсии (PASS) · Область: IsrionMeshPaint_
+_Обновлено: 2026-12-14 03:10 · Статус: UE 5.9 v1.1.0: исправлены кисть, курсор, PBR MetallicRoughnessTexture, общий атлас Body+DressCloth (ALL CHECKS PASS) · Область: IsrionMeshPaint_
 
 <!-- state -->
 ## Текущее состояние
 
-**Где остановились:** Плагин `IsrionMeshPaint` переведён на **UE 5.9** (`EngineVersion: 5.9.0`), полностью устранены 50%-ные вылеты при рисовании и проблемы с неработающими/невидимыми кнопками в обеих вкладках («Кисть и PBR» и «Волосы»), а также переделаны глаза Люсии в **чёрный** цвет и выполнена высокодетализированная переработка геометрии и 2048×2048 текстур её головы (`MI_Lucia_HeadSkin`, 5-й слот).
+**Где остановились:** Выпущена и проверена версия **`IsrionMeshPaint v1.1.0`** под **UE 5.9** — устранены все 7 причин, из-за которых в редакторе срабатывал только одиночный клик `Залить UV`, а кисть, штамп, лечение, размытие, PBR и заливка по цвету не работали на мешах и платье Люсии.
 
 **Что проверено:**
-- `Build.bat KingdomOfIsrionEditor Win64 Development` под **UE 5.9** (`H:\Unreal Projects\UE_5.9`): `Result: Succeeded` (exit code 0).
-- `ImportHead` под UE 5.9: обновлён `MI_Lucia_Eyes` чёрными текстурами `T_Lucia_Eyes_BaseColor`/`Normal`, созданы `M_IsrionSkin`, `MI_Lucia_HeadSkin` и 2048×2048 `T_Lucia_Head_BaseColor`/`Normal`/`RM`, реимпортирована 5-слотовая `Lucia_Body_WithLegs` (`sections=5`, `verts=54876`, `tris=96883`, `=== IMPORT LUCIA HEAD & BLACK EYES PASS ===`).
-- `IsrionMeshPaintInspect` под UE 5.9: `Success - 0 error(s), 6 warning(s)`, `LivePreviewTex BC=1(4096x4096 fmt=2) RM=1 Normal=1`, `SM Paint=1 Changed=1 Undo=1 ExactRestore=1 Redo=1(1) Heal=1 FillUV=1`, `HairStudio Ok=1`, `=== ISRION MESH PAINT INSPECT: ALL CHECKS PASS ===`.
+- `Build.bat KingdomOfIsrionEditor Win64 Development` под UE 5.9 (`UBT_MeshPaint_v110.log`): `9/9`, `Result: Succeeded` (0 errors).
+- `IsrionMeshPaintInspect` под UE 5.9 (`MeshPaintInspect_v110.log`): `Success - 0 error(s), 0 warning(s)` — `SM Paint=1 Soft=1(1) RMParam=MetallicRoughnessTexture(1) Changed=1 Sampled=(G=0.80,R=0.25,M=0.90) Undo=1 Exact=1 Redo=1(1) Heal=1 Smudge=1 Clone=1 FillUV=1 Wand=1 Slot=1 Strand=1`, `SKM Dress Slot3: Loaded=1 RMParam=MetallicRoughnessTexture(1) Brush=1 Changed=1 UndoExact=1 Wand=1`, `HairStudio Ok=1`.
 
-**Следующий шаг:** Открыть UE 5.9, проверить покраску и вкладку «Волосы» вживую (мазки, штамп `Ctrl+ЛКМ`, лечение, «Весь слот!», розовая подсветка маски волос), оценить обновлённую голову и чёрные глаза на `Lucia_Body_WithLegs`. Для отката к исходной голове до переделки доступны бэкапы `Lucia_Body_WithLegs_PreHeadUpgrade.blend`/`.fbx`, а до переделки глаз — `Lucia_Body_WithLegs_PreEyeRebuild.blend`.
+**Следующий шаг:** Проверить интерактивное рисование мышью в UE 5.9 на платье Люсии (`SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` и `Lucia_Body_WithLegs`): кисть, мягкость края, штамп `Ctrl+ЛКМ`, лечение, смягчение, заливку по цвету, «Весь слот!» и PBR-каналы.
 
 **Не повторять:**
-- НИКОГДА не вызывать `UTexture2D::UpdateTextureRegions` напрямую на дисковых сжатых/стриминговых текстурах (`TFO_AutoDXT`): во время асинхронной пересборки DDC RHI-текстура уменьшается до 32×32, что приводит к крашу `Assertion failed: UpdateRegion.DestX + UpdateRegion.Width <= Texture->GetSizeX()`. Всегда рисовать в несжатые transient-текстуры `PF_B8G8R8A8` (`NeverStream=true`), подключённые через временный `MID` (`M_IsrionPaintPreview`), а в дисковый `UTexture2D::Source` записывать только при сохранении (`Ctrl+S`), смене слота или выходе из режима.
-- В мастер-материалах (`M_IsrionPaintPreview`, `M_IsrionHair_Master`) обязательно назначать дефолтные текстуры `DefaultTexture`/`DefaultNormal` на каждый `UMaterialExpressionTextureSampleParameter2D`, иначе шейдер не скомпилируется.
-- В UE 5.9 `FColorPickerArgs` не имеет поля `bSRGB`, а `mel.recompile_material(...)` в командлете требует `-AllowCommandletRendering` (без `-NullRHI`).
+- НИКОГДА не вызывать `Viewport->CaptureMouse(true)` в `UIsrionMeshPaintEditorMode::InputKey`: в Slate `FSceneViewport::CaptureMouse(true)` включает `UseHighPrecisionMouseMovement`, который жёстко фиксирует курсор Windows на точке клика и замораживает `MouseX`/`MouseY` при ведении кистью.
+- В Unreal Engine `FMath::SmoothStep(A, B, X)` требует `A < B` (при `A > B` всегда возвращает `0.0f`); спад кисти обязан считаться как `1.0f - FMath::SmoothStep(InnerFrac, 1.0f, DistNorm)`.
+- Для Tripo / Interchange glTF материалов параметр RM-карты называется `MetallicRoughnessTexture` (а не `RoughnessMetallic`), поэтому его обязательно распознавать в `DiscoverMaterialSlots`, иначе PBR-каналы `Roughness`/`Metallic`/`AO` не попадают в живой `MID`.
+- Не копировать целиком 64 МБ `BaseColorPixels` внутри подшагов `ApplyBrushStroke3D` для `SmudgeBlur`/`CloneStamp` — читать напрямую из `StrokePreBaseColor`.
 
 <!-- stages -->
 ## Этапы
@@ -42,6 +43,7 @@ _Обновлено: 2026-12-13 13:20 · Статус: UE 5.9: исправле�
 | Инструменты покраски, бэкапа и Студия волос | ✅ сделано | реализованы 2-вкладочный UI («Кисть и PBR» \| «Волосы»), клон-штамп, лечение пятен Tripo, заливка UV-островов и по цвету, палитра/пипетка, бэкап/откат/рабочая копия, бесшовный 3D-синтез прядей волос и генератор Anisotropic-материала M_IsrionHair_Master |
 | Удаление пластин ресниц Люсии и автотесты | ✅ сделано | удалены 300 вершин пластин ресниц в Lucia_Body_WithLegs, выполнен чистый реимпорт в UE5, пройдены IsrionMeshPaintInspect и AutoRigInspect (20/20 PASS) |
 | Живая приёмка в UE 5.8 | ⏳ не начато | закрасить пятна на Lucia_Body_WithLegs и применить вкладку «Волосы» к волосам Люсии в окне редактора, при необходимости переригать SKM_Lucia_Body_WithLegs с очищенными ресницами |
+| Исправление всех инструментов кисти, PBR и покраски платья (v1.1.0, UE 5.9) | ✅ сделано | убрана блокировка курсора `CaptureMouse(true)`, исправлен `SmoothStep`, добавлено распознавание `MetallicRoughnessTexture`, объединены слоты с общим атласом (`Body` + `DressCloth`), переведён рейкаст на `GetCursorWorldLocationFromMousePos()` и sRGB-сравнение в `FillColorWand` |
 
 <!-- howto -->
 ## Как продолжить
@@ -194,3 +196,38 @@ _Обновлено: 2026-12-13 13:20 · Статус: UE 5.9: исправле�
 
 ### Ответ пользователю
 Устранены вылеты кистей (`UpdateTexture2D out of bounds` 32×32) и все найденные ошибки интерфейса/вкладки волос в `IsrionMeshPaint`, плагин переведён и собран под UE 5.9, а для Люсии сделаны чёрные глаза и высокодетализированная голова с 2048×2048 текстурами кожи (`MI_Lucia_HeadSkin`) и сохранением полного бэкапа `PreHeadUpgrade` для быстрого отката.
+
+<!-- task:4 -->
+## Задача 4 — Исправление неработающей кисти и инструментов покраски на платье Люсии (v1.1.0) — 2026-12-14
+
+**Агент:** Antigravity
+
+### Запрос пользователя
+> Раз мой текущий скелет Люсии уже настроен как рэкдол, я не стал его переделывать. А ещё момент. Я попробовал окрашивать лисие платья через новый плогин. И-и-и дело в том, что у меня не получается, часть кнопок не работает. Э-э-э, если не все, то есть я-у меня получилось только UVI окраску сделать, немножко спереди синим цветом. Вот. В целом я не мог ни кистью пользоваться, ни чем-либо другим. Единственное, там, конечно, окраску можно было убирать, но вот одна кнопка UVI только, по-моему, окрашивает, остальное ничего не работает.
+
+### Что сделано
+1. **Убрана блокировка курсора (`Viewport->CaptureMouse(true)`) в `IsrionMeshPaintEditorMode.cpp`:** `FSceneViewport::CaptureMouse(true)` включал `UseHighPrecisionMouseMovement`, замораживая координаты курсора при зажатой ЛКМ (поэтому одиночный клик `Залить UV` работал, а перетаскивание кисти, штампа, лечения, размытия и ластика не двигалось). Добавлены перехватчики `InputDelta`, `StartTracking`, `EndTracking`, `HandleClick` для чистого рисования без вращения камеры (вращение камеры по `Alt+ЛКМ`).
+2. **Исправлена формула спада кисти (`IsrionTextureCanvas.cpp`):** заменено `FMath::SmoothStep(1.0f, InnerFrac, DistNorm)` (возвращавшее `0.0f` по всему внешнему кольцу кисти) на `1.0f - FMath::SmoothStep(InnerFrac, 1.0f, DistNorm)`.
+3. **Распознавание Tripo PBR-параметра `MetallicRoughnessTexture`:** добавлено в `DiscoverMaterialSlots`, чтобы `Roughness`, `Metallic` и `AO` обновлялись в реальном времени на `Material_tripo_*` и `MI_SKM_Lucia_*_DressCloth_*`.
+4. **Общий живой предпросмотр для всех слотов с одним атласом (`AttachLivePreviewToComponent`):** слот 0 (тело) и слот 3 (ткань платья `DressCloth`) на `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` используют общий `Lucia_basecolor_jpg` — теперь `MID` вешается сразу на все такие слоты, а кисть свободно проходит через границу между лифом и юбкой без перезагрузки холста.
+5. **Точный поиск компонента вьюпорта и DPI-точный рейкаст:** `EnsurePreviewCompBound()` теперь сначала берёт точный компонент через `IStaticMeshEditor::GetStaticMeshComponent()` / `IPersonaToolkit::GetPreviewMeshComponent()`, а `RaycastScreenPos()` использует `ViewportClient->GetCursorWorldLocationFromMousePos()`.
+6. **Оптимизация `SmudgeBlur`/`CloneStamp` и sRGB в `FillColorWand`:** убраны копии по 64–128 МБ на каждом подшаге (чтение из `StrokePreBaseColor`), добавлена барицентрическая выборка UV в `CloneStamp`, `FillColorWand` и `AutoDetectHairMaskByColor` переведены на перцептуальное sRGB-сравнение, сохранена оригинальная BC5 normal-карта в живом предпросмотре до редактирования нормалей.
+
+### Изменённые файлы
+- `Plugins\IsrionMeshPaint\IsrionMeshPaint.uplugin` (версия `1.1.0`, `Version: 2`).
+- `Plugins\IsrionMeshPaint\Source\IsrionMeshPaintEditor\Public\IsrionMeshPaintEditorMode.h`, `Private\IsrionMeshPaintEditorMode.cpp`.
+- `Plugins\IsrionMeshPaint\Source\IsrionMeshPaintEditor\Public\IsrionTextureCanvas.h`, `Private\IsrionTextureCanvas.cpp`.
+- `Plugins\IsrionMeshPaint\Source\IsrionMeshPaintEditor\Private\IsrionMeshPaintInspectCommandlet.cpp`.
+
+### Как проверить
+- Сборка: `Build.bat KingdomOfIsrionEditor Win64 Development` (`UBT_MeshPaint_v110.log`) — `9/9`, `Result: Succeeded`.
+- Автотест: `UnrealEditor-Cmd.exe ... -run=IsrionMeshPaintInspect` (`MeshPaintInspect_v110.log`) — `Success - 0 error(s), 0 warning(s)`, `=== ISRION MESH PAINT INSPECT: ALL CHECKS PASS ===` (проверены `Brush`, мягкий край `0.95`, `Heal`, `Smudge`, `Clone`, `FillUV`, `Wand`, `Slot`, `Strand`, `HairStudio` и слот 3 `DressCloth` на `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155`).
+
+### Решения и допущения
+- Привязка живого `MID` сразу ко всем слотам, делящим одну текстуру `BaseColorTex`, позволяет красить платье и корпус Люсии единым мазком без переключения слотов.
+
+### Открытые вопросы и риски
+- Живая интерактивная проверка кисти мышью во вьюпорте UE 5.9 за пользователем.
+
+### Ответ пользователю
+> Нашёл и исправил все 7 причин, из-за которых в `IsrionMeshPaint` работала только одиночная заливка UV, а кисть и остальные инструменты не красили платье Люсии (главная — `Viewport->CaptureMouse(true)` блокировал курсор Windows при зажатой ЛКМ, плюс инвертированный `SmoothStep`, нераспознанный параметр `MetallicRoughnessTexture` и разделение атласа между слотами `Body` и `DressCloth`). Плагин `IsrionMeshPaint v1.1.0` пересобран под UE 5.9 (`0 errors`), проверен автотестом по всем инструментам и слоту платья (`ALL CHECKS PASS, 0 errors, 0 warnings`) и запушен в `D:\GitHub\IsrionMeshPaint`.

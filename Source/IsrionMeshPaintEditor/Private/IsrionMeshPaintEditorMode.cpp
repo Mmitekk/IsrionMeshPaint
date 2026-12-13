@@ -11,6 +11,12 @@
 #include "Editor.h"
 #include "EditorViewportClient.h"
 #include "EditorModeManager.h"
+#include "Subsystems/AssetEditorSubsystem.h"
+#include "Toolkits/AssetEditorToolkit.h"
+#include "IStaticMeshEditor.h"
+#include "ISkeletalMeshEditor.h"
+#include "IPersonaToolkit.h"
+#include "Animation/DebugSkelMeshComponent.h"
 #include "SceneManagement.h"
 #include "PrimitiveDrawingUtils.h"
 #include "CanvasItem.h"
@@ -57,6 +63,35 @@ void UIsrionMeshPaintEditorMode::Enter()
 	bIsPainting = false;
 	bHoverHitValid = false;
 	bHasLastView = false;
+
+	// Auto-bind currently edited StaticMesh or SkeletalMesh if mode was entered directly without explicit SetTarget call
+	if (!TargetStaticMesh.IsValid() && !TargetSkeletalMesh.IsValid() && GEditor)
+	{
+		if (UAssetEditorSubsystem* Sub = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>())
+		{
+			for (UObject* Asset : Sub->GetAllEditedAssets())
+			{
+				if (!Asset) { continue; }
+				IAssetEditorInstance* Inst = Sub->FindEditorForAsset(Asset, false);
+				if (!Inst) { continue; }
+				FAssetEditorToolkit* AssetTK = static_cast<FAssetEditorToolkit*>(Inst);
+				if (&AssetTK->GetEditorModeManager() != GetModeManager()) { continue; }
+				if (UStaticMesh* SM = Cast<UStaticMesh>(Asset))
+				{
+					IStaticMeshEditor* SMEd = static_cast<IStaticMeshEditor*>(Inst);
+					SetTargetStaticMesh(SM, SMEd ? SMEd->GetStaticMeshComponent() : nullptr);
+					break;
+				}
+				if (USkeletalMesh* SKM = Cast<USkeletalMesh>(Asset))
+				{
+					ISkeletalMeshEditor* SKMEd = static_cast<ISkeletalMeshEditor*>(Inst);
+					UMeshComponent* PreviewComp = SKMEd ? SKMEd->GetPersonaToolkit()->GetPreviewMeshComponent() : nullptr;
+					SetTargetSkeletalMesh(SKM, PreviewComp);
+					break;
+				}
+			}
+		}
+	}
 }
 
 void UIsrionMeshPaintEditorMode::Exit()
@@ -94,6 +129,43 @@ void UIsrionMeshPaintEditorMode::EnsurePreviewCompBound()
 		return;
 	}
 
+	// 1. Exact Asset Editor Preview Component lookup (never grabs thumbnails or level instances!)
+	if (GEditor)
+	{
+		if (UAssetEditorSubsystem* Sub = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>())
+		{
+			if (TargetStaticMesh.IsValid())
+			{
+				if (IAssetEditorInstance* Inst = Sub->FindEditorForAsset(TargetStaticMesh.Get(), false))
+				{
+					if (IStaticMeshEditor* SMEd = static_cast<IStaticMeshEditor*>(Inst))
+					{
+						if (UStaticMeshComponent* Comp = SMEd->GetStaticMeshComponent())
+						{
+							TargetPreviewComp = Comp;
+							return;
+						}
+					}
+				}
+			}
+			else if (TargetSkeletalMesh.IsValid())
+			{
+				if (IAssetEditorInstance* Inst = Sub->FindEditorForAsset(TargetSkeletalMesh.Get(), false))
+				{
+					if (ISkeletalMeshEditor* SKMEd = static_cast<ISkeletalMeshEditor*>(Inst))
+					{
+						if (UDebugSkelMeshComponent* Comp = SKMEd->GetPersonaToolkit()->GetPreviewMeshComponent())
+						{
+							TargetPreviewComp = Comp;
+							return;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Fallback: find matching component in the active mode's viewport world
 	UWorld* PreferredWorld = Owner ? Owner->GetWorld() : nullptr;
 	if (!PreferredWorld && Owner)
 	{
@@ -143,6 +215,11 @@ void UIsrionMeshPaintEditorMode::SetTargetStaticMesh(UStaticMesh* InStaticMesh, 
 
 	EnsurePreviewCompBound();
 	MeshCache.BuildFromStaticMesh(InStaticMesh);
+	if (MeshCache.IsValid())
+	{
+		const float MaxDim = static_cast<float>(MeshCache.GetBounds().GetSize().GetMax());
+		BrushSettings.BrushRadiusCm = FMath::Clamp(MaxDim * 0.045f, 1.5f, 12.0f);
+	}
 	RefreshSlotsAndLoad(0);
 	InvalidateAssociatedViewports();
 }
@@ -157,6 +234,11 @@ void UIsrionMeshPaintEditorMode::SetTargetSkeletalMesh(USkeletalMesh* InSkeletal
 
 	EnsurePreviewCompBound();
 	MeshCache.BuildFromSkeletalMesh(InSkeletalMesh);
+	if (MeshCache.IsValid())
+	{
+		const float MaxDim = static_cast<float>(MeshCache.GetBounds().GetSize().GetMax());
+		BrushSettings.BrushRadiusCm = FMath::Clamp(MaxDim * 0.045f, 1.5f, 12.0f);
+	}
 	RefreshSlotsAndLoad(0);
 	InvalidateAssociatedViewports();
 }
@@ -185,7 +267,7 @@ void UIsrionMeshPaintEditorMode::RefreshSlotsAndLoad(int32 PreferredSlotIdx)
 	if (Canvas.LoadSlot(Asset, DiscoveredSlots[ActiveSlotIndex], StatusMessage))
 	{
 		EnsurePreviewCompBound();
-		Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get());
+		Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get(), DiscoveredSlots);
 	}
 	if (Toolkit.IsValid())
 	{
@@ -207,7 +289,7 @@ void UIsrionMeshPaintEditorMode::SelectMaterialSlot(int32 SlotIdx)
 		if (Canvas.LoadSlot(GetTargetMeshAsset(), DiscoveredSlots[ActiveSlotIndex], StatusMessage))
 		{
 			EnsurePreviewCompBound();
-			Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get());
+			Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get(), DiscoveredSlots);
 		}
 		InvalidateAssociatedViewports();
 	}
@@ -368,7 +450,7 @@ bool UIsrionMeshPaintEditorMode::UpgradeHairShader(FString& OutMsg)
 	StatusMessage = OutMsg;
 	if (NewMat && TargetPreviewComp.IsValid())
 	{
-		Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get());
+		Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get(), DiscoveredSlots);
 	}
 	InvalidateAssociatedViewports();
 	return NewMat != nullptr;
@@ -423,7 +505,14 @@ bool UIsrionMeshPaintEditorMode::RaycastScreenPos(
 
 	FVector RayOrigin = FVector::ZeroVector;
 	FVector RayDir = FVector::ForwardVector;
-	if (bHasLastView && LastViewRect.Width() > 0 && LastViewRect.Height() > 0)
+	if (ViewportClient->Viewport)
+	{
+		// UE's own cursor deprojection accounts for DPI scale, screen percentage, and active viewport rect!
+		const FViewportCursorLocation Cursor = ViewportClient->GetCursorWorldLocationFromMousePos();
+		RayOrigin = Cursor.GetOrigin();
+		RayDir = Cursor.GetDirection().GetSafeNormal();
+	}
+	else if (bHasLastView && LastViewRect.Width() > 0 && LastViewRect.Height() > 0)
 	{
 		FSceneView::DeprojectScreenToWorld(
 			FVector2D(float(X), float(Y)),
@@ -436,9 +525,7 @@ bool UIsrionMeshPaintEditorMode::RaycastScreenPos(
 	}
 	else
 	{
-		const FViewportCursorLocation Cursor = ViewportClient->GetCursorWorldLocationFromMousePos();
-		RayOrigin = Cursor.GetOrigin();
-		RayDir = Cursor.GetDirection();
+		return false;
 	}
 
 	const FTransform TM = GetTargetWorldTransform();
@@ -458,7 +545,8 @@ void UIsrionMeshPaintEditorMode::HandlePrimaryPress(
 	if (MeshCache.GetTriangles().IsValidIndex(HitTriIdx))
 	{
 		const int32 HitSlot = MeshCache.GetTriangles()[HitTriIdx].MaterialIndex;
-		if (HitSlot != ActiveSlotIndex && DiscoveredSlots.IsValidIndex(HitSlot))
+		// Skip slot reload if HitSlot already shares the active BaseColor atlas (e.g. Lucia Body Slot 0 + DressCloth Slot 3!)
+		if (HitSlot != ActiveSlotIndex && !Canvas.SharesBaseColorWithSlot(HitSlot) && DiscoveredSlots.IsValidIndex(HitSlot))
 		{
 			if (DiscoveredSlots[HitSlot].HasEditableTextures())
 			{
@@ -609,7 +697,7 @@ void UIsrionMeshPaintEditorMode::Render(const FSceneView* View, FViewport* Viewp
 		EnsurePreviewCompBound();
 		if (TargetPreviewComp.IsValid())
 		{
-			Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get());
+			Canvas.AttachLivePreviewToComponent(TargetPreviewComp.Get(), DiscoveredSlots);
 		}
 	}
 
@@ -671,7 +759,6 @@ bool UIsrionMeshPaintEditorMode::MouseMove(FEditorViewportClient* ViewportClient
 			bIsPainting = false;
 			bCloneAnchorSetForStroke = false;
 			Canvas.EndStroke();
-			Viewport->CaptureMouse(false);
 			ViewportClient->Invalidate();
 			return false;
 		}
@@ -704,7 +791,6 @@ bool UIsrionMeshPaintEditorMode::CapturedMouseMove(FEditorViewportClient* InView
 		bIsPainting = false;
 		bCloneAnchorSetForStroke = false;
 		Canvas.EndStroke();
-		InViewport->CaptureMouse(false);
 		InViewportClient->Invalidate();
 		return false;
 	}
@@ -717,6 +803,39 @@ bool UIsrionMeshPaintEditorMode::CapturedMouseMove(FEditorViewportClient* InView
 	}
 	InViewportClient->Invalidate();
 	return true;
+}
+
+bool UIsrionMeshPaintEditorMode::InputDelta(FEditorViewportClient* InViewportClient, FViewport* InViewport, FVector& InDrag, FRotator& InRot, FVector& InScale)
+{
+	// Swallow viewport drag/orbit while actively painting with LMB!
+	return bIsPainting;
+}
+
+bool UIsrionMeshPaintEditorMode::StartTracking(FEditorViewportClient* InViewportClient, FViewport* InViewport)
+{
+	return bIsPainting;
+}
+
+bool UIsrionMeshPaintEditorMode::EndTracking(FEditorViewportClient* InViewportClient, FViewport* InViewport)
+{
+	if (bIsPainting)
+	{
+		bIsPainting = false;
+		bCloneAnchorSetForStroke = false;
+		Canvas.EndStroke();
+		if (InViewportClient)
+		{
+			InViewportClient->Invalidate();
+		}
+		return true;
+	}
+	return false;
+}
+
+bool UIsrionMeshPaintEditorMode::HandleClick(FEditorViewportClient* InViewportClient, HHitProxy* HitProxy, const FViewportClick& Click)
+{
+	// Prevent Static/Skeletal Mesh Editor default selection clicks from stealing LMB while painting
+	return (Click.GetKey() == EKeys::LeftMouseButton && !Click.IsAltDown());
 }
 
 bool UIsrionMeshPaintEditorMode::InputKey(FEditorViewportClient* ViewportClient, FViewport* Viewport, FKey Key, EInputEvent Event)
@@ -780,10 +899,8 @@ bool UIsrionMeshPaintEditorMode::InputKey(FEditorViewportClient* ViewportClient,
 			{
 				bHoverHitValid = true;
 				HandlePrimaryPress(HoverLocalPos, HoverLocalNorm, HoverUV, HoverTriIdx, bShiftDown, bCtrlDown);
-				if (bIsPainting)
-				{
-					Viewport->CaptureMouse(true);
-				}
+				// IMPORTANT: Never call Viewport->CaptureMouse(true) here — in Slate FSceneViewport::CaptureMouse(true)
+				// activates UseHighPrecisionMouseMovement which locks the cursor in place and freezes MouseX/MouseY!
 				ViewportClient->Invalidate();
 				return true;
 			}
@@ -793,13 +910,12 @@ bool UIsrionMeshPaintEditorMode::InputKey(FEditorViewportClient* ViewportClient,
 			bIsPainting = false;
 			bCloneAnchorSetForStroke = false;
 			Canvas.EndStroke();
-			Viewport->CaptureMouse(false);
 			ViewportClient->Invalidate();
 			return true;
 		}
 	}
 
-	return false;
+	return Super::InputKey(ViewportClient, Viewport, Key, Event);
 }
 
 #undef LOCTEXT_NAMESPACE

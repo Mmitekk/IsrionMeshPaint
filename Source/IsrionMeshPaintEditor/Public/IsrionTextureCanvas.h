@@ -142,13 +142,14 @@ public:
 	bool HasUncommittedChanges() const { return bHasUncommittedChanges; }
 
 	// --- Live GPU Preview Material Override (Zero-crash uncompressed PF_B8G8R8A8) ---
-	void AttachLivePreviewToComponent(UMeshComponent* PreviewComp);
+	void AttachLivePreviewToComponent(UMeshComponent* PreviewComp, const TArray<FIsrionMaterialSlotTextures>& AllSlots);
 	void DetachLivePreviewFromComponent(UMeshComponent* PreviewComp);
 	void SetShowHairMaskOverlay(bool bShow);
 	bool GetShowHairMaskOverlay() const { return bShowHairMaskOverlay; }
 	UTexture2D* GetLiveBaseColorTex() const { return LiveBaseColorTex.Get(); }
 	UTexture2D* GetLiveRMTex() const { return LiveRMTex.Get(); }
 	UTexture2D* GetLiveNormalTex() const { return LiveNormalTex.Get(); }
+	bool SharesBaseColorWithSlot(int32 SlotIdx) const { return SharedBaseColorSlots.Contains(SlotIdx); }
 
 	// --- Undo / Redo ---
 	void BeginStroke();
@@ -201,6 +202,7 @@ private:
 	bool WriteBufferToTextureSource(UTexture2D* Tex, const TArray<FColor>& Pixels, bool bIsSRGB);
 	void CreateLivePreviewTextures();
 	void DestroyLivePreviewTextures();
+	void BindLiveNormalOnActiveMIDs();
 	static UMaterial* GetOrCreatePreviewMasterMaterial();
 	void PushDirtyRectToGPU(const FIntRect& Rect);
 	void PushFullBuffersToGPU();
@@ -234,13 +236,16 @@ private:
 	TArray<FColor> BackupNormal;
 	TArray<uint8> HairMask;      // 0..255 mask for shared body atlas
 
-	// Live transient uncompressed GPU textures & preview MID (prevents RHI crash & DDC stalls)
+	// Live transient uncompressed GPU textures & preview MIDs (supports multiple slots sharing one atlas!)
 	TStrongObjectPtr<UTexture2D> LiveBaseColorTex;
 	TStrongObjectPtr<UTexture2D> LiveRMTex;
 	TStrongObjectPtr<UTexture2D> LiveNormalTex;
-	TStrongObjectPtr<UMaterialInstanceDynamic> LivePreviewMID;
+	TArray<TStrongObjectPtr<UMaterialInstanceDynamic>> LivePreviewMIDs;
+	TArray<int32> AttachedSlotIndices;
+	TArray<FName> AttachedNormalParamNames;
+	TSet<int32> SharedBaseColorSlots;
 	TWeakObjectPtr<UMeshComponent> AttachedPreviewComp;
-	int32 AttachedSlotIndex = INDEX_NONE;
+	bool bLiveNormalBound = false;
 	bool bHasUncommittedChanges = false;
 	bool bShowHairMaskOverlay = false;
 
