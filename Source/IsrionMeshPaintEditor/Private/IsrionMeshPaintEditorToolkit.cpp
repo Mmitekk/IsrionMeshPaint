@@ -444,9 +444,9 @@ TSharedRef<SWidget> FIsrionMeshPaintEditorToolkit::BuildMeshPaintTab()
 
 	TSharedRef<SUniformGridPanel> ToolGrid = SNew(SUniformGridPanel).SlotPadding(FMargin(2.0f));
 	ToolGrid->AddSlot(0, 0) [ MakeToolBtn(EIsrionPaintTool::Brush,            LOCTEXT("TBrush", "Кисть"),        LOCTEXT("TBrushTip", "Рисование цветом и PBR по поверхности (зажать ЛКМ и вести).")) ];
-	ToolGrid->AddSlot(1, 0) [ MakeToolBtn(EIsrionPaintTool::CloneStamp,       LOCTEXT("TClone", "Штамп"),        LOCTEXT("TCloneTip", "Клон-штамп: задайте образец Ctrl+ЛКМ, затем закрашивайте пятна ЛКМ.")) ];
-	ToolGrid->AddSlot(2, 0) [ MakeToolBtn(EIsrionPaintTool::HealInpaint,      LOCTEXT("THeal",  "Лечить"),       LOCTEXT("THealTip",  "Затягивает чёрные пятна Tripo цветом окружающего кольца.")) ];
-	ToolGrid->AddSlot(0, 1) [ MakeToolBtn(EIsrionPaintTool::SmudgeBlur,       LOCTEXT("TSmudge","Смягчить"),     LOCTEXT("TSmudgeTip","Размывает и сглаживает мутные переходы.")) ];
+	ToolGrid->AddSlot(1, 0) [ MakeToolBtn(EIsrionPaintTool::CloneStamp,       LOCTEXT("TClone", "Штамп"),        LOCTEXT("TCloneTip", "Клон-штамп: копирует текстуру с чистого места (Ctrl+ЛКМ — задать образец, ЛКМ — рисовать поверх дефекта).")) ];
+	ToolGrid->AddSlot(2, 0) [ MakeToolBtn(EIsrionPaintTool::HealInpaint,      LOCTEXT("THeal",  "Лечить"),       LOCTEXT("THealTip",  "Автоматически затягивает пятна доминирующим цветом вокруг и разглаживает чёрные швы Normal Map от волос Tripo.")) ];
+	ToolGrid->AddSlot(0, 1) [ MakeToolBtn(EIsrionPaintTool::SmudgeBlur,       LOCTEXT("TSmudge","Смягчить"),     LOCTEXT("TSmudgeTip","Плавно размывает резкие стыки цвета и смягчает рельефные полосы в Normal Map.")) ];
 	ToolGrid->AddSlot(1, 1) [ MakeToolBtn(EIsrionPaintTool::Eyedropper,       LOCTEXT("TPick",  "Пипетка"),      LOCTEXT("TPickTip",  "Снимает цвет и PBR с поверхности (или Shift+ЛКМ).")) ];
 	ToolGrid->AddSlot(2, 1) [ MakeToolBtn(EIsrionPaintTool::EraseToBackup,    LOCTEXT("TErase", "Ластик"),       LOCTEXT("TEraseTip", "Возвращает область к исходному бэкапу.")) ];
 	ToolGrid->AddSlot(0, 2) [ MakeToolBtn(EIsrionPaintTool::FillUVIsland,     LOCTEXT("TFillUV","Залить UV"),    LOCTEXT("TFillUVTip","Кликните по сегменту сетки, чтобы залить его UV-остров.")) ];
@@ -683,6 +683,16 @@ TSharedRef<SWidget> FIsrionMeshPaintEditorToolkit::BuildMeshPaintTab()
 				.Value_Lambda([this]() { UIsrionMeshPaintEditorMode* M = GetPaintMode(); return M ? M->BrushSettings.TargetAO : 1.0f; })
 				.OnValueChanged_Lambda([this](float V) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.TargetAO = V; } })
 				.OnValueCommitted_Lambda([this](float V, ETextCommit::Type) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.TargetAO = FMath::Clamp(V, 0.0f, 1.0f); } })
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+		[
+			SNew(SCheckBox)
+			.ToolTipText(LOCTEXT("ChkFlatNormTip", "Выравнивает запечённые чёрные полосы/стыки в Normal Map к плоской нормали (убирает следы удалённых волос Tripo на шее, груди и плечах)."))
+			.IsChecked_Lambda([this]() { UIsrionMeshPaintEditorMode* M = GetPaintMode(); return (M && M->BrushSettings.bFlattenNormals) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+			.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.bFlattenNormals = (S == ECheckBoxState::Checked); } })
+			[
+				SNew(STextBlock).Text(LOCTEXT("ChkFlatNorm", "Сгладить Normal Map (убрать швы Tripo)"))
 			]
 		];
 }

@@ -1569,7 +1569,10 @@ void FIsrionTextureCanvas::PushDirtyRectToGPU(const FIntRect& RawRect)
 
 	UploadLiveRegion(LiveBaseColorTex.Get(), BaseColorPixels, true);
 	UploadLiveRegion(LiveRMTex.Get(), RMPixels, false);
-	UploadLiveRegion(LiveNormalTex.Get(), NormalPixels, false);
+	if (bLiveNormalBound)
+	{
+		UploadLiveRegion(LiveNormalTex.Get(), NormalPixels, false);
+	}
 }
 
 void FIsrionTextureCanvas::PushFullBuffersToGPU()
@@ -1714,7 +1717,7 @@ bool FIsrionTextureCanvas::Undo()
 	};
 	if (Step.bHasBaseColor) { ApplyPatch(Step.OldBaseColor, BaseColorPixels); }
 	if (Step.bHasRM)        { ApplyPatch(Step.OldRM,        RMPixels); }
-	if (Step.bHasNormal)    { ApplyPatch(Step.OldNormal,    NormalPixels); }
+	if (Step.bHasNormal)    { BindLiveNormalOnActiveMIDs(); ApplyPatch(Step.OldNormal, NormalPixels); }
 
 	RedoStack.Add(MoveTemp(Step));
 	bHasUncommittedChanges = true;
@@ -1743,7 +1746,7 @@ bool FIsrionTextureCanvas::Redo()
 	};
 	if (Step.bHasBaseColor) { ApplyPatch(Step.NewBaseColor, BaseColorPixels); }
 	if (Step.bHasRM)        { ApplyPatch(Step.NewRM,        RMPixels); }
-	if (Step.bHasNormal)    { ApplyPatch(Step.NewNormal,    NormalPixels); }
+	if (Step.bHasNormal)    { BindLiveNormalOnActiveMIDs(); ApplyPatch(Step.NewNormal, NormalPixels); }
 
 	UndoStack.Add(MoveTemp(Step));
 	bHasUncommittedChanges = true;
@@ -1833,66 +1836,135 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 
 		if (Settings.ActiveTool == EIsrionPaintTool::HealInpaint)
 		{
+			// Tight front-surface ring right outside brush perimeter (capped at +2.8cm so skin never samples distant blue dress!)
+			const float RingOuter = Settings.BrushRadiusCm + FMath::Min(2.8f, Settings.BrushRadiusCm * 0.35f);
+			const float RingInner = Settings.BrushRadiusCm * 0.88f;
+			const float RingMinSq = FMath::Square(RingInner);
+			const float RingMaxSq = FMath::Square(RingOuter);
+
 			TArray<int32> RingTris;
-			MeshCache.GatherTrianglesInSphere(CenterPos, Settings.BrushRadiusCm * 1.45f, bMultiSharedSlots ? -1 : CurrentSlot.SlotIndex, RingTris);
+			MeshCache.GatherTrianglesInSphere(CenterPos, RingOuter * 1.05f, bMultiSharedSlots ? -1 : CurrentSlot.SlotIndex, RingTris);
 			if (bMultiSharedSlots)
 			{
 				RingTris.RemoveAll([&](int32 TID) { return !IsSlotEditable(MeshCache.GetTriangles()[TID].MaterialIndex); });
 			}
-			FVector4f SumBC(0, 0, 0, 0);
-			float SumR = 0.0f, SumM = 0.0f;
-			HealCount = 0;
-			const float RingMinSq = FMath::Square(Settings.BrushRadiusCm * 0.72f);
-			const float RingMaxSq = FMath::Square(Settings.BrushRadiusCm * 1.40f);
+
+			struct FHealSample
+			{
+				float SR, SG, SB;
+				FLinearColor Lin;
+				float Rough;
+				float Met;
+			};
+			TArray<FHealSample> Samples;
+			Samples.Reserve(256);
+
+			auto AddSampleFromUV = [&](const FVector2f& UV)
+			{
+				const int32 TX = FMath::Clamp(FMath::FloorToInt((UV.X - FMath::FloorToFloat(UV.X)) * Width), 0, Width - 1);
+				const int32 TY = FMath::Clamp(FMath::FloorToInt((UV.Y - FMath::FloorToFloat(UV.Y)) * Height), 0, Height - 1);
+				const FColor C = BaseColorPixels[TY * Width + TX];
+				const float SR = C.R / 255.0f;
+				const float SG = C.G / 255.0f;
+				const float SB = C.B / 255.0f;
+				// Reject pitch-black Tripo stain pixels from the ring sample
+				const float Lum = 0.2126f * SR + 0.7152f * SG + 0.0722f * SB;
+				if (Lum < 0.06f) { return; }
+				FHealSample S;
+				S.SR = SR; S.SG = SG; S.SB = SB;
+				S.Lin = FLinearColor(C);
+				S.Rough = RMPixels[TY * Width + TX].G / 255.0f;
+				S.Met = RMPixels[TY * Width + TX].B / 255.0f;
+				Samples.Add(S);
+			};
+
 			for (int32 TID : RingTris)
 			{
 				const FIsrionPaintTri& Tri = MeshCache.GetTriangles()[TID];
+				if (Settings.bSurfaceNormalCheck && !N3.IsNearlyZero() && FVector3f::DotProduct(Tri.FaceNormal, N3) < 0.25f)
+				{
+					continue;
+				}
 				const FVector3f TriCenter = (Tri.Pos[0] + Tri.Pos[1] + Tri.Pos[2]) / 3.0f;
 				const float DSq = FVector3f::DistSquared(TriCenter, C3);
 				if (DSq >= RingMinSq && DSq <= RingMaxSq)
 				{
-					const FVector2f UV = (Tri.UV[0] + Tri.UV[1] + Tri.UV[2]) / 3.0f;
-					const int32 TX = FMath::Clamp(FMath::FloorToInt((UV.X - FMath::FloorToFloat(UV.X)) * Width), 0, Width - 1);
-					const int32 TY = FMath::Clamp(FMath::FloorToInt((UV.Y - FMath::FloorToFloat(UV.Y)) * Height), 0, Height - 1);
-					const FLinearColor L(BaseColorPixels[TY * Width + TX]);
-					SumBC += FVector4f(L.R, L.G, L.B, 1.0f);
-					SumR += RMPixels[TY * Width + TX].G / 255.0f;
-					SumM += RMPixels[TY * Width + TX].B / 255.0f;
-					++HealCount;
+					AddSampleFromUV((Tri.UV[0] + Tri.UV[1] + Tri.UV[2]) / 3.0f);
 				}
 			}
-			// Fallback: if ring had no triangle centers (very small brush or large tri), sample vertices of CandTris
-			if (HealCount == 0)
+
+			// Fallback: sample clean perimeter vertices of CandTris if ring was sparse
+			if (Samples.Num() == 0)
 			{
 				for (int32 TID : CandTris)
 				{
 					const FIsrionPaintTri& Tri = MeshCache.GetTriangles()[TID];
+					if (Settings.bSurfaceNormalCheck && !N3.IsNearlyZero() && FVector3f::DotProduct(Tri.FaceNormal, N3) < 0.15f)
+					{
+						continue;
+					}
 					for (int32 k = 0; k < 3; ++k)
 					{
-						if (FVector3f::DistSquared(Tri.Pos[k], C3) >= RingMinSq * 0.5f)
+						if (FVector3f::DistSquared(Tri.Pos[k], C3) >= RingMinSq * 0.45f)
 						{
-							const FVector2f UV = Tri.UV[k];
-							const int32 TX = FMath::Clamp(FMath::FloorToInt((UV.X - FMath::FloorToFloat(UV.X)) * Width), 0, Width - 1);
-							const int32 TY = FMath::Clamp(FMath::FloorToInt((UV.Y - FMath::FloorToFloat(UV.Y)) * Height), 0, Height - 1);
-							const FLinearColor L(BaseColorPixels[TY * Width + TX]);
-							SumBC += FVector4f(L.R, L.G, L.B, 1.0f);
-							SumR += RMPixels[TY * Width + TX].G / 255.0f;
-							SumM += RMPixels[TY * Width + TX].B / 255.0f;
-							++HealCount;
+							AddSampleFromUV(Tri.UV[k]);
 						}
 					}
 				}
 			}
-			if (HealCount > 0)
+
+			// Robust dominant-cluster selection (discards outlier regions like a nearby blue dress when healing skin!)
+			HealCount = 0;
+			if (Samples.Num() > 0)
 			{
-				HealRingColor = FLinearColor(SumBC.X / HealCount, SumBC.Y / HealCount, SumBC.Z / HealCount, 1.0f);
-				HealRingRough = SumR / HealCount;
-				HealRingMet = SumM / HealCount;
+				// Cap cluster search to <= 96 evenly-spaced candidates for O(1) speed
+				const int32 Step = FMath::Max(1, Samples.Num() / 96);
+				const float ClusterTolSq = 0.16f * 0.16f * 3.0f;
+				int32 BestCenterIdx = 0;
+				int32 BestSupport = -1;
+				for (int32 i = 0; i < Samples.Num(); i += Step)
+				{
+					int32 Support = 0;
+					const FHealSample& A = Samples[i];
+					for (int32 j = 0; j < Samples.Num(); j += Step)
+					{
+						const FHealSample& B = Samples[j];
+						const float D2 = FMath::Square(A.SR - B.SR) + FMath::Square(A.SG - B.SG) + FMath::Square(A.SB - B.SB);
+						if (D2 <= ClusterTolSq) { ++Support; }
+					}
+					if (Support > BestSupport)
+					{
+						BestSupport = Support;
+						BestCenterIdx = i;
+					}
+				}
+
+				const FHealSample& ModeCol = Samples[BestCenterIdx];
+				FVector4f SumBC(0, 0, 0, 0);
+				float SumR = 0.0f, SumM = 0.0f;
+				for (const FHealSample& S : Samples)
+				{
+					const float D2 = FMath::Square(S.SR - ModeCol.SR) + FMath::Square(S.SG - ModeCol.SG) + FMath::Square(S.SB - ModeCol.SB);
+					if (D2 <= ClusterTolSq)
+					{
+						SumBC += FVector4f(S.Lin.R, S.Lin.G, S.Lin.B, 1.0f);
+						SumR += S.Rough;
+						SumM += S.Met;
+						++HealCount;
+					}
+				}
+				if (HealCount > 0)
+				{
+					HealRingColor = FLinearColor(SumBC.X / HealCount, SumBC.Y / HealCount, SumBC.Z / HealCount, 1.0f);
+					HealRingRough = SumR / HealCount;
+					HealRingMet = SumM / HealCount;
+				}
 			}
 		}
 
-		// Read-only reference buffer for SmudgeBlur / CloneStamp (zero 64MB per-substep allocation!)
+		// Read-only reference buffers for SmudgeBlur / CloneStamp (zero 64MB per-substep allocation!)
 		const TArray<FColor>& ReadRefBC = (StrokePreBaseColor.Num() == BaseColorPixels.Num()) ? StrokePreBaseColor : BaseColorPixels;
+		const TArray<FColor>& ReadRefNorm = (StrokePreNormal.Num() == NormalPixels.Num()) ? StrokePreNormal : NormalPixels;
 
 		// Clone Stamp UV lookup helper via mesh closest triangle
 		TArray<int32> CloneTris;
@@ -2029,6 +2101,13 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 							const float CurA = RMPixels[PixelIdx].R / 255.0f;
 							RMPixels[PixelIdx].R = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp(CurA, Settings.TargetAO, Alpha) * 255.0f), 0, 255));
 						}
+						if (Settings.bFlattenNormals)
+						{
+							BindLiveNormalOnActiveMIDs();
+							NormalPixels[PixelIdx].R = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].R, 128.0f, Alpha)), 0, 255));
+							NormalPixels[PixelIdx].G = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].G, 128.0f, Alpha)), 0, 255));
+							NormalPixels[PixelIdx].B = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].B, 255.0f, Alpha)), 0, 255));
+						}
 					}
 					else if (Settings.ActiveTool == EIsrionPaintTool::EraseToBackup)
 					{
@@ -2038,22 +2117,34 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 						RMPixels[PixelIdx].R = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp<float>(RMPixels[PixelIdx].R, BackupRM[PixelIdx].R, Alpha)));
 						RMPixels[PixelIdx].G = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp<float>(RMPixels[PixelIdx].G, BackupRM[PixelIdx].G, Alpha)));
 						RMPixels[PixelIdx].B = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp<float>(RMPixels[PixelIdx].B, BackupRM[PixelIdx].B, Alpha)));
-						NormalPixels[PixelIdx].R = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].R, BackupNormal[PixelIdx].R, Alpha)));
-						NormalPixels[PixelIdx].G = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].G, BackupNormal[PixelIdx].G, Alpha)));
-						NormalPixels[PixelIdx].B = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].B, BackupNormal[PixelIdx].B, Alpha)));
+						if (bLiveNormalBound)
+						{
+							NormalPixels[PixelIdx].R = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].R, BackupNormal[PixelIdx].R, Alpha)));
+							NormalPixels[PixelIdx].G = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].G, BackupNormal[PixelIdx].G, Alpha)));
+							NormalPixels[PixelIdx].B = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].B, BackupNormal[PixelIdx].B, Alpha)));
+						}
 					}
-					else if (Settings.ActiveTool == EIsrionPaintTool::HealInpaint && HealCount > 0)
+					else if (Settings.ActiveTool == EIsrionPaintTool::HealInpaint)
 					{
-						const FLinearColor Cur(BaseColorPixels[PixelIdx]);
-						BaseColorPixels[PixelIdx] = FMath::Lerp(Cur, HealRingColor, Alpha).ToFColor(true);
-						const float CurR = RMPixels[PixelIdx].G / 255.0f;
-						const float CurM = RMPixels[PixelIdx].B / 255.0f;
-						RMPixels[PixelIdx].G = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp(CurR, HealRingRough, Alpha) * 255.0f), 0, 255));
-						RMPixels[PixelIdx].B = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp(CurM, HealRingMet, Alpha) * 255.0f), 0, 255));
+						if (HealCount > 0)
+						{
+							const FLinearColor Cur(BaseColorPixels[PixelIdx]);
+							BaseColorPixels[PixelIdx] = FMath::Lerp(Cur, HealRingColor, Alpha).ToFColor(true);
+							const float CurR = RMPixels[PixelIdx].G / 255.0f;
+							const float CurM = RMPixels[PixelIdx].B / 255.0f;
+							RMPixels[PixelIdx].G = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp(CurR, HealRingRough, Alpha) * 255.0f), 0, 255));
+							RMPixels[PixelIdx].B = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp(CurM, HealRingMet, Alpha) * 255.0f), 0, 255));
+						}
+						// Automatically flatten baked Tripo hair-seam ridges in Normal Map!
+						BindLiveNormalOnActiveMIDs();
+						NormalPixels[PixelIdx].R = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].R, 128.0f, Alpha)), 0, 255));
+						NormalPixels[PixelIdx].G = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].G, 128.0f, Alpha)), 0, 255));
+						NormalPixels[PixelIdx].B = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].B, 255.0f, Alpha)), 0, 255));
 					}
 					else if (Settings.ActiveTool == EIsrionPaintTool::SmudgeBlur)
 					{
 						FLinearColor Avg(0, 0, 0, 0);
+						float AvgNR = 0.0f, AvgNG = 0.0f, AvgNB = 0.0f;
 						int32 Cnt = 0;
 						for (int32 DY = -2; DY <= 2; ++DY)
 						{
@@ -2061,13 +2152,28 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 							{
 								const int32 SX = FMath::Clamp(TX + DX, 0, Width - 1);
 								const int32 SY = FMath::Clamp(TY + DY, 0, Height - 1);
-								Avg += FLinearColor(ReadRefBC[SY * Width + SX]);
+								const int32 SIdx = SY * Width + SX;
+								Avg += FLinearColor(ReadRefBC[SIdx]);
+								AvgNR += ReadRefNorm[SIdx].R;
+								AvgNG += ReadRefNorm[SIdx].G;
+								AvgNB += ReadRefNorm[SIdx].B;
 								++Cnt;
 							}
 						}
-						Avg /= static_cast<float>(FMath::Max(1, Cnt));
+						const float InvCnt = 1.0f / static_cast<float>(FMath::Max(1, Cnt));
+						Avg *= InvCnt;
 						const FLinearColor Cur(BaseColorPixels[PixelIdx]);
 						BaseColorPixels[PixelIdx] = FMath::Lerp(Cur, Avg, Alpha * 0.65f).ToFColor(true);
+
+						// Also gently smooth/soften Normal Map ridges under SmudgeBlur
+						BindLiveNormalOnActiveMIDs();
+						const float NAlpha = Alpha * 0.55f;
+						const float TargetNR = FMath::Lerp(AvgNR * InvCnt, 128.0f, 0.35f);
+						const float TargetNG = FMath::Lerp(AvgNG * InvCnt, 128.0f, 0.35f);
+						const float TargetNB = FMath::Lerp(AvgNB * InvCnt, 255.0f, 0.35f);
+						NormalPixels[PixelIdx].R = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].R, TargetNR, NAlpha)), 0, 255));
+						NormalPixels[PixelIdx].G = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].G, TargetNG, NAlpha)), 0, 255));
+						NormalPixels[PixelIdx].B = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].B, TargetNB, NAlpha)), 0, 255));
 					}
 					else if (Settings.ActiveTool == EIsrionPaintTool::CloneStamp && bHasCloneSource && CloneTris.Num() > 0)
 					{
@@ -2168,6 +2274,7 @@ static void RasterizeTriangleFlatFill(
 	const FIsrionMeshPaintBrushSettings& Settings,
 	TArray<FColor>& BaseColorPixels,
 	TArray<FColor>& RMPixels,
+	TArray<FColor>& NormalPixels,
 	TSet<int32>& VisitedTexels,
 	FIntRect& DirtyRect)
 {
@@ -2234,6 +2341,12 @@ static void RasterizeTriangleFlatFill(
 				const float CurA = RMPixels[PixelIdx].R / 255.0f;
 				RMPixels[PixelIdx].R = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp(CurA, Settings.TargetAO, Alpha) * 255.0f), 0, 255));
 			}
+			if (Settings.bFlattenNormals && NormalPixels.IsValidIndex(PixelIdx))
+			{
+				NormalPixels[PixelIdx].R = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].R, 128.0f, Alpha)), 0, 255));
+				NormalPixels[PixelIdx].G = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].G, 128.0f, Alpha)), 0, 255));
+				NormalPixels[PixelIdx].B = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[PixelIdx].B, 255.0f, Alpha)), 0, 255));
+			}
 
 			if (DirtyRect.Width() <= 0 || DirtyRect.Height() <= 0)
 			{
@@ -2260,12 +2373,16 @@ bool FIsrionTextureCanvas::FillUVIsland(const FIsrionPaintMeshCache& MeshCache, 
 	const bool bMultiShared = SharedBaseColorSlots.Num() > 1;
 	BeginStroke();
 	TSet<int32> Visited;
+	if (Settings.bFlattenNormals)
+	{
+		BindLiveNormalOnActiveMIDs();
+	}
 	for (const FIsrionPaintTri& Tri : MeshCache.GetTriangles())
 	{
 		const bool bSlotOk = bMultiShared ? SharedBaseColorSlots.Contains(Tri.MaterialIndex) : (Tri.MaterialIndex == CurrentSlot.SlotIndex);
 		if (bSlotOk && Tri.UVIslandId == TargetIsland)
 		{
-			RasterizeTriangleFlatFill(Tri, Width, Height, Settings, BaseColorPixels, RMPixels, Visited, StrokeDirtyRect);
+			RasterizeTriangleFlatFill(Tri, Width, Height, Settings, BaseColorPixels, RMPixels, NormalPixels, Visited, StrokeDirtyRect);
 		}
 	}
 	EndStroke();
@@ -2358,6 +2475,13 @@ bool FIsrionTextureCanvas::FillColorWand(const FIsrionPaintMeshCache& MeshCache,
 		{
 			RMPixels[Idx].R = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp(RMPixels[Idx].R / 255.0f, Settings.TargetAO, Alpha) * 255.0f), 0, 255));
 		}
+		if (Settings.bFlattenNormals)
+		{
+			BindLiveNormalOnActiveMIDs();
+			NormalPixels[Idx].R = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[Idx].R, 128.0f, Alpha)), 0, 255));
+			NormalPixels[Idx].G = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[Idx].G, 128.0f, Alpha)), 0, 255));
+			NormalPixels[Idx].B = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(NormalPixels[Idx].B, 255.0f, Alpha)), 0, 255));
+		}
 		ExpandDirtyRect(StrokeDirtyRect, CX, CY);
 
 		for (int32 d = 0; d < 4; ++d)
@@ -2394,11 +2518,15 @@ bool FIsrionTextureCanvas::FillMaterialSlot(const FIsrionPaintMeshCache& MeshCac
 	}
 	BeginStroke();
 	TSet<int32> Visited;
+	if (Settings.bFlattenNormals)
+	{
+		BindLiveNormalOnActiveMIDs();
+	}
 	for (const FIsrionPaintTri& Tri : MeshCache.GetTriangles())
 	{
 		if (Tri.MaterialIndex == CurrentSlot.SlotIndex)
 		{
-			RasterizeTriangleFlatFill(Tri, Width, Height, Settings, BaseColorPixels, RMPixels, Visited, StrokeDirtyRect);
+			RasterizeTriangleFlatFill(Tri, Width, Height, Settings, BaseColorPixels, RMPixels, NormalPixels, Visited, StrokeDirtyRect);
 		}
 	}
 	EndStroke();

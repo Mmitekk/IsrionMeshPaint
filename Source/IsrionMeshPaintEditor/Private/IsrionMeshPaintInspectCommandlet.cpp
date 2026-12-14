@@ -200,10 +200,20 @@ int32 UIsrionMeshPaintInspectCommandlet::Main(const FString& Params)
 	Canvas.Undo();
 	Brush.BrushFalloff = 0.45f;
 
-	// Test HealInpaint + SmudgeBlur + CloneStamp + FillUVIsland + FillColorWand + FillMaterialSlot + HairMaskBrush + HairStrandBrush
+	// Test HealInpaint + Normal Map flattening + SmudgeBlur + CloneStamp + FillUVIsland + FillColorWand + FillMaterialSlot + HairStrandBrush
+	const TArray<FColor> OrigNorm = Canvas.GetNormalBuffer();
 	Brush.ActiveTool = EIsrionPaintTool::HealInpaint;
 	const bool bHealed = Canvas.ApplyBrushStroke3D(SMCache, HitPos, HitNorm, FVector::ZeroVector, Brush, false, FVector::ZeroVector, false);
+	const bool bHealFlattenedNorm = (Canvas.GetNormalBuffer() != OrigNorm);
 	Canvas.Undo();
+	const bool bHealUndoNormExact = (Canvas.GetNormalBuffer() == OrigNorm);
+
+	Brush.ActiveTool = EIsrionPaintTool::Brush;
+	Brush.bFlattenNormals = true;
+	const bool bBrushFlatNorm = Canvas.ApplyBrushStroke3D(SMCache, HitPos, HitNorm, FVector::ZeroVector, Brush, false, FVector::ZeroVector, false)
+		&& (Canvas.GetNormalBuffer() != OrigNorm);
+	Canvas.Undo();
+	Brush.bFlattenNormals = false;
 
 	Brush.ActiveTool = EIsrionPaintTool::SmudgeBlur;
 	const bool bSmudged = Canvas.ApplyBrushStroke3D(SMCache, HitPos, HitNorm, FVector::ZeroVector, Brush, false, FVector::ZeroVector, false);
@@ -230,16 +240,18 @@ int32 UIsrionMeshPaintInspectCommandlet::Main(const FString& Params)
 
 	const bool bRMParamOk = (SMSlots.Num() > 0 && SMSlots[0].RMParamName != NAME_None);
 
-	UE_LOG(LogTemp, Display, TEXT("[IsrionMeshPaintInspect] SM Paint=%d Soft=%d(%d) RMParam=%s(%d) Changed=%d Sampled=(G=%.2f,R=%.2f,M=%.2f) Undo=%d Exact=%d Redo=%d(%d) Heal=%d Smudge=%d Clone=%d FillUV=%d Wand=%d Slot=%d Strand=%d"),
+	UE_LOG(LogTemp, Display, TEXT("[IsrionMeshPaintInspect] SM Paint=%d Soft=%d(%d) RMParam=%s(%d) Changed=%d Sampled=(G=%.2f,R=%.2f,M=%.2f) Undo=%d Exact=%d Redo=%d(%d) Heal=%d(NormFlat=%d,NormUndo=%d) BrushFlatNorm=%d Smudge=%d Clone=%d FillUV=%d Wand=%d Slot=%d Strand=%d"),
 		bPainted ? 1 : 0, bSoftPainted ? 1 : 0, bSoftChanged ? 1 : 0,
 		SMSlots.Num() > 0 ? *SMSlots[0].RMParamName.ToString() : TEXT("None"), bRMParamOk ? 1 : 0,
 		bChangedAfterPaint ? 1 : 0, SampledCol.G, SampledR, SampledM,
 		bUndoOk ? 1 : 0, bRestoredExact ? 1 : 0, bRedoOk ? 1 : 0, bRedoneChanged ? 1 : 0,
-		bHealed ? 1 : 0, bSmudged ? 1 : 0, bCloned ? 1 : 0,
+		bHealed ? 1 : 0, bHealFlattenedNorm ? 1 : 0, bHealUndoNormExact ? 1 : 0, bBrushFlatNorm ? 1 : 0,
+		bSmudged ? 1 : 0, bCloned ? 1 : 0,
 		bFilledIsland ? 1 : 0, bFilledWand ? 1 : 0, bFilledSlot ? 1 : 0, bHairStrand ? 1 : 0);
 
 	if (!bPainted || !bSoftPainted || !bSoftChanged || !bRMParamOk || !bChangedAfterPaint
 		|| !bUndoOk || !bRestoredExact || !bRedoOk || !bRedoneChanged
+		|| !bHealFlattenedNorm || !bHealUndoNormExact || !bBrushFlatNorm
 		|| !bFilledIsland || !bFilledWand || !bFilledSlot || !bSmudged || !bCloned || !bHairStrand)
 	{
 		bAllPass = false;

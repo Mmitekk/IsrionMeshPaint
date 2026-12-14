@@ -87,6 +87,9 @@ struct ISRIONMESHPAINT_API FIsrionMeshPaintBrushSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PBR", meta = (DisplayName = "Значение AO", ToolTip = "Целевой Ambient Occlusion (1.0 = без искусственного затемнения).", ClampMin = "0.0", ClampMax = "1.0"))
 	float TargetAO = 1.0f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PBR", meta = (DisplayName = "Сгладить Normal Map", ToolTip = "Выравнивает запечённые швы/полосы от волос Tripo в Normal Map к плоской нормали (128,128,255)."))
+	bool bFlattenNormals = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fill", meta = (DisplayName = "Допуск заливки по цвету", ToolTip = "Порог сходства цвета для инструмента «Залить по цвету».", ClampMin = "0.02", ClampMax = "0.60"))
 	float ColorWandTolerance = 0.14f;
 

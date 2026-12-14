@@ -387,8 +387,8 @@ FString UIsrionMeshPaintEditorMode::GetActiveToolHint() const
 	case EIsrionPaintTool::CloneStamp:       return bHasCloneSource
 		? TEXT("Штамп: источник задан (бирюзовая звезда). Ведите ЛКМ по пятну.")
 		: TEXT("Штамп: сначала зажмите Ctrl+ЛКМ по чистому участку, затем рисуйте ЛКМ.");
-	case EIsrionPaintTool::HealInpaint:      return TEXT("Лечить: ведите ЛКМ по тёмным пятнам Tripo — затянет цветом вокруг.");
-	case EIsrionPaintTool::SmudgeBlur:       return TEXT("Смягчить: ведите ЛКМ по резким стыкам для плавного сглаживания.");
+	case EIsrionPaintTool::HealInpaint:      return TEXT("Лечить: ведите ЛКМ по пятнам или чёрным полосам Normal Map — затянет цветом кожи/ткани и разгладит шов.");
+	case EIsrionPaintTool::SmudgeBlur:       return TEXT("Смягчить: ведите ЛКМ по стыкам — сглаживает границы цвета и рельеф Normal Map.");
 	case EIsrionPaintTool::Eyedropper:       return TEXT("Пипетка: кликните ЛКМ по модели (или Shift+ЛКМ в любом инструменте).");
 	case EIsrionPaintTool::EraseToBackup:    return TEXT("Ластик: ведите ЛКМ, чтобы вернуть область к исходной текстуре.");
 	case EIsrionPaintTool::FillUVIsland:     return TEXT("Залить UV: кликните ЛКМ по сегменту сетки (UV-острову).");

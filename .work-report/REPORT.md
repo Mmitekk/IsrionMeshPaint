@@ -1,8 +1,8 @@
 <!-- work-report
 scope: IsrionMeshPaint
 root: C:\UE\KingdomOfIsrion\Plugins\IsrionMeshPaint
-updated: 2026-12-13T22:10:36.598Z
-status: UE 5.9 v1.1.0: исправлены кисть, курсор, PBR MetallicRoughnessTexture, общий атлас Body+DressCloth (ALL CHECKS PASS)
+updated: 2026-12-14T10:49:29.796Z
+status: UE 5.9 v1.2.0: исправлен HealInpaint (кластер цвета без синего подмеса) и добавлено сглаживание Normal Map от швов Tripo (ALL CHECKS PASS)
 -->
 
 <!-- stage-list
@@ -11,28 +11,28 @@ status: UE 5.9 v1.1.0: исправлены кисть, курсор, PBR Metall
 [done] Удаление пластин ресниц Люсии и автотесты — удалены 300 вершин пластин ресниц в Lucia_Body_WithLegs, выполнен чистый реимпорт в UE5, пройдены IsrionMeshPaintInspect и AutoRigInspect (20/20 PASS)
 [todo] Живая приёмка в UE 5.8 — закрасить пятна на Lucia_Body_WithLegs и применить вкладку «Волосы» к волосам Люсии в окне редактора, при необходимости переригать SKM_Lucia_Body_WithLegs с очищенными ресницами
 [done] Исправление всех инструментов кисти, PBR и покраски платья (v1.1.0, UE 5.9) — убрана блокировка курсора `CaptureMouse(true)`, исправлен `SmoothStep`, добавлено распознавание `MetallicRoughnessTexture`, объединены слоты с общим атласом (`Body` + `DressCloth`), переведён рейкаст на `GetCursorWorldLocationFromMousePos()` и sRGB-сравнение в `FillColorWand`
+[done] Устранение чёрных швов Normal Map и переработка «Лечить» (v1.2.0, UE 5.9) — диагностированы запечённые швы в `Lucia_normal_jpg`, добавлено сглаживание `Normal Map` в `HealInpaint`, `SmudgeBlur` и чекбокс `bFlattenNormals`, исправлен подмес синего цвета в `HealInpaint` через доминирующий цветовой кластер
 -->
 
 # IsrionMeshPaint — плагин покраски мешей и волос (UE 5.8)
 
-_Обновлено: 2026-12-14 03:10 · Статус: UE 5.9 v1.1.0: исправлены кисть, курсор, PBR MetallicRoughnessTexture, общий атлас Body+DressCloth (ALL CHECKS PASS) · Область: IsrionMeshPaint_
+_Обновлено: 2026-12-14 15:49 · Статус: UE 5.9 v1.2.0: исправлен HealInpaint (кластер цвета без синего подмеса) и добавлено сглаживание Normal Map от швов Tripo (ALL CHECKS PASS) · Область: IsrionMeshPaint_
 
 <!-- state -->
 ## Текущее состояние
 
-**Где остановились:** Выпущена и проверена версия **`IsrionMeshPaint v1.1.0`** под **UE 5.9** — устранены все 7 причин, из-за которых в редакторе срабатывал только одиночный клик `Залить UV`, а кисть, штамп, лечение, размытие, PBR и заливка по цвету не работали на мешах и платье Люсии.
+**Где остановились:** Выпущена и проверена версия **`IsrionMeshPaint v1.2.0`** под **UE 5.9** — выявлена точная причина незакрашиваемых чёрных полос на груди и шее Люсии (это запечённые швы от удалённых волос в карте нормалей `Lucia_normal_jpg`, при идеально чистых `BaseColor` и геометрии), добавлено сглаживание `Normal Map` прямо в инструменты плагина и переработан инструмент «Лечить» (`HealInpaint`), чтобы он больше не подтягивал синий цвет с выреза платья на кожу.
 
 **Что проверено:**
-- `Build.bat KingdomOfIsrionEditor Win64 Development` под UE 5.9 (`UBT_MeshPaint_v110.log`): `9/9`, `Result: Succeeded` (0 errors).
-- `IsrionMeshPaintInspect` под UE 5.9 (`MeshPaintInspect_v110.log`): `Success - 0 error(s), 0 warning(s)` — `SM Paint=1 Soft=1(1) RMParam=MetallicRoughnessTexture(1) Changed=1 Sampled=(G=0.80,R=0.25,M=0.90) Undo=1 Exact=1 Redo=1(1) Heal=1 Smudge=1 Clone=1 FillUV=1 Wand=1 Slot=1 Strand=1`, `SKM Dress Slot3: Loaded=1 RMParam=MetallicRoughnessTexture(1) Brush=1 Changed=1 UndoExact=1 Wand=1`, `HairStudio Ok=1`.
+- 3-сторонняя диагностика `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` в Blender (`ablation_unlit_bc.png` — чистый BaseColor; `ablation_clay_geom.png` — гладкая геометрия; `ablation_clay_normal.png` — 100% полос в `Lucia_normal_jpg`).
+- `Build.bat KingdomOfIsrionEditor Win64 Development` (`UBT_MeshPaint_v120.log`): `12/12`, `Result: Succeeded` (0 errors).
+- `IsrionMeshPaintInspect` (`MeshPaintInspect_v120.log`): `Success - 0 error(s), 0 warning(s)`, `Heal=1(NormFlat=1,NormUndo=1)`, `BrushFlatNorm=1`, `SKM Dress Slot3: Loaded=1 RMParam=MetallicRoughnessTexture(1) Brush=1 Changed=1 UndoExact=1 Wand=1`, `ALL CHECKS PASS`.
 
-**Следующий шаг:** Проверить интерактивное рисование мышью в UE 5.9 на платье Люсии (`SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` и `Lucia_Body_WithLegs`): кисть, мягкость края, штамп `Ctrl+ЛКМ`, лечение, смягчение, заливку по цвету, «Весь слот!» и PBR-каналы.
+**Следующий шаг:** Открыть UE 5.9 и пройтись по чёрным полосам на груди, шее и плечах Люсии инструментом **«Лечить»**, **«Смягчить»** или **«Кисть»** с галочкой **«Сгладить Normal Map (убрать швы Tripo)»**, затем сохранить `Ctrl+S`.
 
 **Не повторять:**
-- НИКОГДА не вызывать `Viewport->CaptureMouse(true)` в `UIsrionMeshPaintEditorMode::InputKey`: в Slate `FSceneViewport::CaptureMouse(true)` включает `UseHighPrecisionMouseMovement`, который жёстко фиксирует курсор Windows на точке клика и замораживает `MouseX`/`MouseY` при ведении кистью.
-- В Unreal Engine `FMath::SmoothStep(A, B, X)` требует `A < B` (при `A > B` всегда возвращает `0.0f`); спад кисти обязан считаться как `1.0f - FMath::SmoothStep(InnerFrac, 1.0f, DistNorm)`.
-- Для Tripo / Interchange glTF материалов параметр RM-карты называется `MetallicRoughnessTexture` (а не `RoughnessMetallic`), поэтому его обязательно распознавать в `DiscoverMaterialSlots`, иначе PBR-каналы `Roughness`/`Metallic`/`AO` не попадают в живой `MID`.
-- Не копировать целиком 64 МБ `BaseColorPixels` внутри подшагов `ApplyBrushStroke3D` для `SmudgeBlur`/`CloneStamp` — читать напрямую из `StrokePreBaseColor`.
+- В `HealInpaint` нельзя усреднять цвет по широкому 3D-кольцу (`1.45*R`) без проверки нормалей и кластеризации: возле выреза платья это подмешивает синюю ткань к коже. Всегда использовать узкое переднее кольцо (`0.88R .. R+min(2.8cm, 0.35R)`), проверку `Dot(FaceNormal, N3) >= 0.25` и выбор доминирующего цветового кластера.
+- При редактировании `NormalPixels` обязательно вызывать `BindLiveNormalOnActiveMIDs()` (в т.ч. при `Undo`/`Redo`), иначе изменения нормалей не отображаются в живом превью до сохранения.
 
 <!-- stages -->
 ## Этапы
@@ -44,6 +44,7 @@ _Обновлено: 2026-12-14 03:10 · Статус: UE 5.9 v1.1.0: испра
 | Удаление пластин ресниц Люсии и автотесты | ✅ сделано | удалены 300 вершин пластин ресниц в Lucia_Body_WithLegs, выполнен чистый реимпорт в UE5, пройдены IsrionMeshPaintInspect и AutoRigInspect (20/20 PASS) |
 | Живая приёмка в UE 5.8 | ⏳ не начато | закрасить пятна на Lucia_Body_WithLegs и применить вкладку «Волосы» к волосам Люсии в окне редактора, при необходимости переригать SKM_Lucia_Body_WithLegs с очищенными ресницами |
 | Исправление всех инструментов кисти, PBR и покраски платья (v1.1.0, UE 5.9) | ✅ сделано | убрана блокировка курсора `CaptureMouse(true)`, исправлен `SmoothStep`, добавлено распознавание `MetallicRoughnessTexture`, объединены слоты с общим атласом (`Body` + `DressCloth`), переведён рейкаст на `GetCursorWorldLocationFromMousePos()` и sRGB-сравнение в `FillColorWand` |
+| Устранение чёрных швов Normal Map и переработка «Лечить» (v1.2.0, UE 5.9) | ✅ сделано | диагностированы запечённые швы в `Lucia_normal_jpg`, добавлено сглаживание `Normal Map` в `HealInpaint`, `SmudgeBlur` и чекбокс `bFlattenNormals`, исправлен подмес синего цвета в `HealInpaint` через доминирующий цветовой кластер |
 
 <!-- howto -->
 ## Как продолжить
@@ -231,3 +232,42 @@ _Обновлено: 2026-12-14 03:10 · Статус: UE 5.9 v1.1.0: испра
 
 ### Ответ пользователю
 > Нашёл и исправил все 7 причин, из-за которых в `IsrionMeshPaint` работала только одиночная заливка UV, а кисть и остальные инструменты не красили платье Люсии (главная — `Viewport->CaptureMouse(true)` блокировал курсор Windows при зажатой ЛКМ, плюс инвертированный `SmoothStep`, нераспознанный параметр `MetallicRoughnessTexture` и разделение атласа между слотами `Body` и `DressCloth`). Плагин `IsrionMeshPaint v1.1.0` пересобран под UE 5.9 (`0 errors`), проверен автотестом по всем инструментам и слоту платья (`ALL CHECKS PASS, 0 errors, 0 warnings`) и запушен в `D:\GitHub\IsrionMeshPaint`.
+
+<!-- task:5 -->
+## Задача 5 — Исправление «Лечить» (синий оттенок на коже) и удаление незакрашиваемых чёрных полос Normal Map (v1.2.0) — 2026-12-14
+
+**Агент:** Antigravity
+
+### Запрос пользователя
+> Кисточки работают, а-а, значит, ластик, по-моему, тоже, заливка посетке тоже, заливка по Цвету тоже. А-а, значит, э-э, штамп. Я не знаю, что это такое, но вроде бы тоже работает. Хотелось бы понять, что это и для чего. А потом какое-то сглаживание там или смягчение вроде бы тоже, типа, оно как бы распыляет края. А вот, то есть лечение там, да, оно как будто бы не работает. То есть я веду там, то есть я веду по коже с кистью кожи, а он мне берёт и синий цвет какой-то приделывает. Короче, проверь этот момент. И ещё некоторые чёрные полосы, которые вот сейчас у Люсии на груди в последней сетке, которые я делал. Скелетную. А-а, значит, я её раскрасил, на платье закрасил чёрные полосы. Но проблема в том, что чёрные вот эти вот полосы ни на груди, ни на шее, они я их не могу Закрасить, то есть даже если я беру, ну, какой-то цвет в кисть, всё равно я веду по этим чёрным полосам. Ни кистью, значит, ни заливкой, ни ещё каким-либо образом они не работают. Такое ощущение, что это помимо вообще юви-сетки сделано.
+
+### Что сделано
+1. **Диагностика незакрашиваемых чёрных полос на груди и шее `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155`:** экспортированы скелетный меш и его текущие текстуры, выполнен 3-сторонний абляционный рендер в Blender (`ablation_unlit_bc.png`, `ablation_clay_geom.png`, `ablation_clay_normal.png`). Подтверждено на 100%: `BaseColor` и 3D-геометрия абсолютно чистые, а все чёрные полосы на шее, ключицах, плечах и груди сидят в запечённой карте нормалей `Lucia_normal_jpg` (следы от удалённых волос Tripo).
+2. **Добавлено сглаживание `Normal Map` в `IsrionMeshPaint v1.2.0`:**
+   - В `FIsrionMeshPaintBrushSettings` добавлено поле `bFlattenNormals` и чекбокс в UI **«Сгладить Normal Map (убрать швы Tripo)»** (работает для `Кисть`, `Залить UV`, `По цвету`, `Весь слот!`).
+   - **«Лечить» (`HealInpaint`)** автоматически выравнивает `Normal Map` к плоской нормали `(128, 128, 255)` прямо под кистью, а **«Смягчить» (`SmudgeBlur`)** мягко разглаживает рельеф `Normal Map` по окрестности 5×5.
+   - Живое GPU-обновление `LiveNormalTex` включается мгновенно при первом редактировании нормалей (`BindLiveNormalOnActiveMIDs()`, в т.ч. при `Undo`/`Redo`).
+3. **Исправлен синий оттенок на коже в инструменте «Лечить» (`HealInpaint`):**
+   - Кольцо выборки сужено до `0.88R .. R + min(2.8 см, 0.35R)` с проверкой передней нормали (`Dot(FaceNormal, N3) >= 0.25`) и отсевом тёмных пятен (`Lum < 0.06`).
+   - Вместо простого среднего арифметического внедрён выбор **доминирующего цветового кластера** (отсеивает случайные попадания соседнего синего платья, когда пользователь лечит кожу шеи/груди).
+
+### Изменённые файлы
+- `Plugins\IsrionMeshPaint\IsrionMeshPaint.uplugin` (версия `1.2.0`, `Version: 3`).
+- `Plugins\IsrionMeshPaint\Source\IsrionMeshPaint\Public\IsrionMeshPaintDataTypes.h`.
+- `Plugins\IsrionMeshPaint\Source\IsrionMeshPaintEditor\Private\IsrionTextureCanvas.cpp`.
+- `Plugins\IsrionMeshPaint\Source\IsrionMeshPaintEditor\Private\IsrionMeshPaintEditorToolkit.cpp`.
+- `Plugins\IsrionMeshPaint\Source\IsrionMeshPaintEditor\Private\IsrionMeshPaintEditorMode.cpp`.
+- `Plugins\IsrionMeshPaint\Source\IsrionMeshPaintEditor\Private\IsrionMeshPaintInspectCommandlet.cpp`.
+
+### Как проверить
+- Сборка UE 5.9 (`UBT_MeshPaint_v120.log`): `12/12`, `Result: Succeeded` (0 errors).
+- Автотест `IsrionMeshPaintInspect` (`MeshPaintInspect_v120.log`): `Success - 0 error(s), 0 warning(s)`, `Heal=1(NormFlat=1,NormUndo=1)`, `BrushFlatNorm=1`, `SKM Dress Slot3: Loaded=1 RMParam=MetallicRoughnessTexture(1) Brush=1 Changed=1 UndoExact=1 Wand=1`, `ALL CHECKS PASS`.
+
+### Решения и допущения
+- В живом превью `LiveNormalTex` не биндится, пока пользователь красит только цвет/RM (сохраняется оригинальный BC5 Normal и экономится 33% пропускной способности GPU), и автоматически подключается при первом редактировании нормалей.
+
+### Открытые вопросы и риски
+- Пользователю осталось проверить удаление полос на груди и шее Люсии в открытом редакторе UE 5.9 и сохранить `Ctrl+S`.
+
+### Ответ пользователю
+> Разобрал все три вопроса: объяснил назначение «Штампа» (`Ctrl+ЛКМ` → перенос чистой фактуры кожи/ткани поверх пятен), нашёл точную причину чёрных незакрашиваемых полос на груди и шее Люсии (100% запечены в `Lucia_normal_jpg` от удалённых волос Tripo при чистом `BaseColor`) и исправил подмес синего цвета в «Лечить». Обновил `IsrionMeshPaint` до `v1.2.0` с автоматическим сглаживанием `Normal Map` и чекбоксом «Сгладить Normal Map (убрать швы Tripo)», собрал под UE 5.9, проверил автотестом (`ALL CHECKS PASS, 0 errors, 0 warnings`) и запушил в GitHub.
