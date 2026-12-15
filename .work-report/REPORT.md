@@ -1,8 +1,8 @@
 <!-- work-report
 scope: IsrionMeshPaint
 root: C:\UE\KingdomOfIsrion\Plugins\IsrionMeshPaint
-updated: 2026-12-14T10:49:29.796Z
-status: UE 5.9 v1.2.0: исправлен HealInpaint (кластер цвета без синего подмеса) и добавлено сглаживание Normal Map от швов Tripo (ALL CHECKS PASS)
+updated: 2026-12-15T18:14:06.379Z
+status: UE 5.9 v1.2.1: исправлен HealInpaint (3D-площадь + копланарность) и удалены 130 полигонов 3D-ресниц в SKM Люсии без потери рэгдолла/ткани (ALL CHECKS PASS)
 -->
 
 <!-- stage-list
@@ -12,27 +12,30 @@ status: UE 5.9 v1.2.0: исправлен HealInpaint (кластер цвета
 [todo] Живая приёмка в UE 5.8 — закрасить пятна на Lucia_Body_WithLegs и применить вкладку «Волосы» к волосам Люсии в окне редактора, при необходимости переригать SKM_Lucia_Body_WithLegs с очищенными ресницами
 [done] Исправление всех инструментов кисти, PBR и покраски платья (v1.1.0, UE 5.9) — убрана блокировка курсора `CaptureMouse(true)`, исправлен `SmoothStep`, добавлено распознавание `MetallicRoughnessTexture`, объединены слоты с общим атласом (`Body` + `DressCloth`), переведён рейкаст на `GetCursorWorldLocationFromMousePos()` и sRGB-сравнение в `FillColorWand`
 [done] Устранение чёрных швов Normal Map и переработка «Лечить» (v1.2.0, UE 5.9) — диагностированы запечённые швы в `Lucia_normal_jpg`, добавлено сглаживание `Normal Map` в `HealInpaint`, `SmudgeBlur` и чекбокс `bFlattenNormals`, исправлен подмес синего цвета в `HealInpaint` через доминирующий цветовой кластер
+[done] Исправление «Лечить» (площадь/копланарность) и удаление 3D-ресниц в SKM Люсии (v1.2.1, UE 5.9) — исправлен захват коричневого пояса в `HealInpaint` (площадь треугольников, отсечение рельефа, `StrokePreBaseColor`, буст UV-острова и цвета клика) и удалены 130 полигонов 3D-ресниц напрямую в `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` без потери рэгдолла и ткани
 -->
 
 # IsrionMeshPaint — плагин покраски мешей и волос (UE 5.8)
 
-_Обновлено: 2026-12-14 15:49 · Статус: UE 5.9 v1.2.0: исправлен HealInpaint (кластер цвета без синего подмеса) и добавлено сглаживание Normal Map от швов Tripo (ALL CHECKS PASS) · Область: IsrionMeshPaint_
+_Обновлено: 2026-12-15 23:14 · Статус: UE 5.9 v1.2.1: исправлен HealInpaint (3D-площадь + копланарность) и удалены 130 полигонов 3D-ресниц в SKM Люсии без потери рэгдолла/ткани (ALL CHECKS PASS) · Область: IsrionMeshPaint_
 
 <!-- state -->
 ## Текущее состояние
 
-**Где остановились:** Выпущена и проверена версия **`IsrionMeshPaint v1.2.0`** под **UE 5.9** — выявлена точная причина незакрашиваемых чёрных полос на груди и шее Люсии (это запечённые швы от удалённых волос в карте нормалей `Lucia_normal_jpg`, при идеально чистых `BaseColor` и геометрии), добавлено сглаживание `Normal Map` прямо в инструменты плагина и переработан инструмент «Лечить» (`HealInpaint`), чтобы он больше не подтягивал синий цвет с выреза платья на кожу.
+**Где остановились:** Выпущена и проверена версия **`IsrionMeshPaint v1.2.1`** под **UE 5.9**, а также выполнено точечное удаление всех выступающих 3D-пластинок ресниц непосредственно внутри `LOD0 MeshDescription` зариганного/настроенного `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155.uasset` с полным сохранением скелета, весов, рэгдолла (`PA_SKM_Lucia_Body_WithLegs_Rigged_F78E_B155_Ragdoll`), Chaos Cloth (`ClothAssets=1`) и 4 слотов материалов.
 
 **Что проверено:**
-- 3-сторонняя диагностика `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` в Blender (`ablation_unlit_bc.png` — чистый BaseColor; `ablation_clay_geom.png` — гладкая геометрия; `ablation_clay_normal.png` — 100% полос в `Lucia_normal_jpg`).
-- `Build.bat KingdomOfIsrionEditor Win64 Development` (`UBT_MeshPaint_v120.log`): `12/12`, `Result: Succeeded` (0 errors).
-- `IsrionMeshPaintInspect` (`MeshPaintInspect_v120.log`): `Success - 0 error(s), 0 warning(s)`, `Heal=1(NormFlat=1,NormUndo=1)`, `BrushFlatNorm=1`, `SKM Dress Slot3: Loaded=1 RMParam=MetallicRoughnessTexture(1) Brush=1 Changed=1 UndoExact=1 Wand=1`, `ALL CHECKS PASS`.
+- Сборка `Build.bat KingdomOfIsrionEditor Win64 Development` (`UBT_MeshPaint_v121f.log`): `4/4`, `Result: Succeeded` (0 errors).
+- Точечное удаление ресниц в UE 5.9 (`StripEyelashesSKM_FINAL.log`): `PreVerts=15560 PrePolys=29534 PreTris=29534 -> DeletedPolys=130 | PostVerts=15472 PostPolys=29404 PostTris=29404 | Skel=SK_Lucia_Body_WithLegs_Rigged_F78E_210D PA=PA_SKM_Lucia_Body_WithLegs_Rigged_F78E_B155_Ragdoll ClothAssets=1 Mats=4`, `=== STRIP EYELASH PLATES SKM PASS ===`, `Success - 0 error(s), 0 warning(s)`.
+- Визуальная проверка выгруженной из сохранённого `.uasset` геометрии (`skm_final_face.obj` -> `skm_verified_final_front.png`, `skm_verified_final_34.png`): все 4 выступающие 3D-пластинки ресниц (верхние и нижние на обоих глазах) полностью удалены, глаза, внутренний край век и брови не затронуты, дыр нет.
+- Автотест `IsrionMeshPaintInspect` (`MeshPaintInspect_v121.log`): `SM Paint=1 Soft=1(1) ... Heal=1(NormFlat=1,NormUndo=1) BrushFlatNorm=1 ...`, `SkeletalMesh Built=1 Tris=29404 Slots=4 DressPaintOk=1`, `=== ISRION MESH PAINT INSPECT: ALL CHECKS PASS ===`, `Success - 0 error(s), 0 warning(s)`.
 
-**Следующий шаг:** Открыть UE 5.9 и пройтись по чёрным полосам на груди, шее и плечах Люсии инструментом **«Лечить»**, **«Смягчить»** или **«Кисть»** с галочкой **«Сгладить Normal Map (убрать швы Tripo)»**, затем сохранить `Ctrl+S`.
+**Следующий шаг:** Открыть UE 5.9, проверить в редакторе `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` (глаза без 3D-ресниц, сохранённые рэгдолл и ткань) и протестировать обновлённый инструмент **«Лечить»** на голубом платье над кожаным поясом Люсии.
 
 **Не повторять:**
-- В `HealInpaint` нельзя усреднять цвет по широкому 3D-кольцу (`1.45*R`) без проверки нормалей и кластеризации: возле выреза платья это подмешивает синюю ткань к коже. Всегда использовать узкое переднее кольцо (`0.88R .. R+min(2.8cm, 0.35R)`), проверку `Dot(FaceNormal, N3) >= 0.25` и выбор доминирующего цветового кластера.
-- При редактировании `NormalPixels` обязательно вызывать `BindLiveNormalOnActiveMIDs()` (в т.ч. при `Undo`/`Redo`), иначе изменения нормалей не отображаются в живом превью до сохранения.
+- При удалении полигонов из `FMeshDescription` внутри `USkeletalMesh` обязательно вызывать `FElementIDRemappings Remappings; MD->Compact(Remappings);` перед `CommitMeshDescription(0)` — без `Compact` UE 5.9 падает на `Assertion failed: NumFaces * 3 <= NumWedges` (`MeshUtilities.cpp:3507`).
+- Не сопоставлять треугольники/вершины из более старого FBX (`49229` tris) напрямую с `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` (`29534` tris): нужно выгружать OBJ + точные `FPolygonID` напрямую из `LOD0 MeshDescription` самого `.uasset` (`-DumpFaceObj`) и удалять по `-PolyIDsFile`.
+- В `HealInpaint` нельзя голосовать числом треугольников кольца без учёта 3D-площади и отступа от плоскости касательной: плотная высокополигональная фаска (пояс/воротник) в 5× плотнее гладкой ткани и перевешивает её по количеству треугольников. Всегда взвешивать по реальной 3D-площади треугольника, отсекать выступающую геометрию (`Dot(N) < 0.55`, `|PlaneOffset| > max(0.25, 0.30*R)`), читать эталон из `StrokePreBaseColor` и давать буст `4×` тому же UV-острову и `2.8×` цвету чистой точки клика.
 
 <!-- stages -->
 ## Этапы
@@ -45,6 +48,7 @@ _Обновлено: 2026-12-14 15:49 · Статус: UE 5.9 v1.2.0: испра
 | Живая приёмка в UE 5.8 | ⏳ не начато | закрасить пятна на Lucia_Body_WithLegs и применить вкладку «Волосы» к волосам Люсии в окне редактора, при необходимости переригать SKM_Lucia_Body_WithLegs с очищенными ресницами |
 | Исправление всех инструментов кисти, PBR и покраски платья (v1.1.0, UE 5.9) | ✅ сделано | убрана блокировка курсора `CaptureMouse(true)`, исправлен `SmoothStep`, добавлено распознавание `MetallicRoughnessTexture`, объединены слоты с общим атласом (`Body` + `DressCloth`), переведён рейкаст на `GetCursorWorldLocationFromMousePos()` и sRGB-сравнение в `FillColorWand` |
 | Устранение чёрных швов Normal Map и переработка «Лечить» (v1.2.0, UE 5.9) | ✅ сделано | диагностированы запечённые швы в `Lucia_normal_jpg`, добавлено сглаживание `Normal Map` в `HealInpaint`, `SmudgeBlur` и чекбокс `bFlattenNormals`, исправлен подмес синего цвета в `HealInpaint` через доминирующий цветовой кластер |
+| Исправление «Лечить» (площадь/копланарность) и удаление 3D-ресниц в SKM Люсии (v1.2.1, UE 5.9) | ✅ сделано | исправлен захват коричневого пояса в `HealInpaint` (площадь треугольников, отсечение рельефа, `StrokePreBaseColor`, буст UV-острова и цвета клика) и удалены 130 полигонов 3D-ресниц напрямую в `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` без потери рэгдолла и ткани |
 
 <!-- howto -->
 ## Как продолжить
@@ -271,3 +275,51 @@ _Обновлено: 2026-12-14 15:49 · Статус: UE 5.9 v1.2.0: испра
 
 ### Ответ пользователю
 > Разобрал все три вопроса: объяснил назначение «Штампа» (`Ctrl+ЛКМ` → перенос чистой фактуры кожи/ткани поверх пятен), нашёл точную причину чёрных незакрашиваемых полос на груди и шее Люсии (100% запечены в `Lucia_normal_jpg` от удалённых волос Tripo при чистом `BaseColor`) и исправил подмес синего цвета в «Лечить». Обновил `IsrionMeshPaint` до `v1.2.0` с автоматическим сглаживанием `Normal Map` и чекбоксом «Сгладить Normal Map (убрать швы Tripo)», собрал под UE 5.9, проверил автотестом (`ALL CHECKS PASS, 0 errors, 0 warnings`) и запушил в GitHub.
+
+<!-- task:6 -->
+## Задача 6 — Исправление «Лечить» (v1.2.1) и удаление 3D-ресниц в зариганном SKM Люсии — 2026-12-15
+
+**Агент:** Antigravity
+
+### Запрос пользователя
+> 1) Родной, брови убери, пожалуйста, у Люсии аккуратно. Глаза я сам поправить попробую. C:\UE\KingdomOfIsrion\Content\World\_GENERATED\Tripo_Temp\Lucia\StaticMeshes\Split\SKM_Lucia_Body_WithLegs_Rigged_F78E_B155.uasset
+> 2) И вот смотри тут C:\Users\mitis\AppData\Local\hex\annotations\1797353143200-715614fa7f541ff183676156e943c047.hexannotation\recording.mp4 - я выбрал "Лечить" и веду по голубому цвету, а он берет коричневый. Надо поправить. Это же так не должно быть?
+> (Уточнение после визуального разбора лица:)
+> 1) убираем ресницы (Выступающие 3D-пластинки ресниц)
+> 2) По завершению задачи и работы не забывай применять скилл C:\Users\mitis\.agents\skills\work-report
+
+### Что сделано
+- **Исправление инструмента «Лечить» (`HealInpaint`, `IsrionMeshPaint v1.2.1`):**
+  - По записи `recording.mp4` установлено, что при ведении кисти по голубому платью сразу над коричневым рельефным поясом в кольцо выборки попадала более плотная (~в 5× больше мелких треугольников на единицу площади) и выступающая геометрия пояса, перевешивая гладкие треугольники платья по числу сэмплов.
+  - В `IsrionTextureCanvas.cpp` алгоритм `HealInpaint` переведён на:
+    1. чтение эталонного `BaseColor` из `StrokePreBaseColor` (`ReadRefBC`), исключающее самозагрязнение при ведении мазка;
+    2. геометрический фильтр копланарности (`Dot(Tri.FaceNormal, N3) >= 0.55` и `|Dot(TriCenter - C3, N3)| <= max(0.25 см, 0.30 * R)`), отсекающий выступающие фаски пояса/воротников;
+    3. взвешивание каждого сэмпла кольца по реальной **3D-площади треугольника** (`0.5 * |Cross|`) × `4.0` для треугольников того же UV-острова;
+    4. дополнительный коэффициент `2.8×` близости к цвету точки клика для не-чёрных участков (`CenterLum >= 0.10`), сохраняя лечение чёрных пятен Tripo (`CenterLum < 0.10`) из крупнейшего копланарного чистого кластера.
+  - Версия плагина в `IsrionMeshPaint.uplugin` повышена до `Version: 4`, `VersionName: "1.2.1"`.
+- **Точечное удаление 3D-пластинок ресниц в `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155.uasset`:**
+  - Перед правкой сохранён полный бэкап `C:\UE\KingdomOfIsrion\Saved\IsrionAutoRig\Lucia_Split\SKM_Lucia_Body_WithLegs_Rigged_F78E_B155_PreEyelashStrip.uasset.bak`.
+  - В командлет `IsrionMeshPaintInspectCommandlet.cpp` добавлены флаги `-StripEyelashPlatesSKM`, `-DumpFaceObj` (выгрузка OBJ + UVs + точных `FPolygonID` из `LOD0 MeshDescription`) и `-PolyIDsFile` (точное удаление полигонов с обязательным `MD->Compact(Remappings)` + `CommitMeshDescription(0)` + `SavePackage`).
+  - На выгруженной из `.uasset` геометрии (`skm_pristine_face.obj`, 1911 вершин / 3542 треугольника головы) в Blender выделены и цветомаркированы все UV-островки области глаз (`pristine_colorcode_34.png`): точно изолированы 4 выступающие 3D-пластинки ресниц — верхние (`UV[6]=33`, `UV[7]=32`) и нижние (`UV[5]=34`, `UV[8]=31`), всего **130 полигонов**. Глазные яблоки (`UV[1]`, `UV[3]`), внутренняя кайма век (`UV[9]`, `UV[10]`), веки и брови не тронуты.
+  - Выполнено удаление 130 точных `PolygonID` в UE 5.9 (`PrePolys=29534 -> PostPolys=29404`, `PreVerts=15560 -> PostVerts=15472`), проверено сохранение `Skeleton`, `PhysicsAsset` (рэгдолл), `ClothAssets=1` (ткань юбки) и `Mats=4`.
+  - Контрольный рендер выгруженной после `SavePackage` геометрии (`skm_final_face.obj` -> `skm_verified_final_front.png`, `skm_verified_final_34.png`) подтвердил 100% удаление 3D-ресниц без дыр и артефактов.
+
+### Изменённые файлы
+- `C:\UE\KingdomOfIsrion\Plugins\IsrionMeshPaint\Source\IsrionMeshPaintEditor\Private\IsrionTextureCanvas.cpp` — копланарный, взвешенный по 3D-площади `HealInpaint` с чтением `StrokePreBaseColor` и бустом UV-острова/цвета клика.
+- `C:\UE\KingdomOfIsrion\Plugins\IsrionMeshPaint\Source\IsrionMeshPaintEditor\Private\IsrionMeshPaintInspectCommandlet.cpp` — режимы `-StripEyelashPlatesSKM`, `-DumpFaceObj`, `-PolyIDsFile` (in-place правка `LOD0 MeshDescription` с `Compact`).
+- `C:\UE\KingdomOfIsrion\Plugins\IsrionMeshPaint\IsrionMeshPaint.uplugin` — версия `1.2.1` (`Version: 4`).
+- `C:\UE\KingdomOfIsrion\Content\World\_GENERATED\Tripo_Temp\Lucia\StaticMeshes\Split\SKM_Lucia_Body_WithLegs_Rigged_F78E_B155.uasset` — удалены 130 полигонов выступающих 3D-ресниц (бэкап: `C:\UE\KingdomOfIsrion\Saved\IsrionAutoRig\Lucia_Split\SKM_Lucia_Body_WithLegs_Rigged_F78E_B155_PreEyelashStrip.uasset.bak`).
+
+### Как проверить
+- `& "H:\Unreal Projects\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "C:\UE\KingdomOfIsrion\KingdomOfIsrion.uproject" -run=IsrionMeshPaintInspect -unattended -nop4 -nosplash -NullRHI -abslog="C:\UE\KingdomOfIsrion\Saved\Logs\MeshPaintInspect_v121.log"` — ожидается `=== ISRION MESH PAINT INSPECT: ALL CHECKS PASS ===` и `Success - 0 error(s), 0 warning(s)` (пройдено, `Tris=29404`).
+- В редакторе UE 5.9 открыть `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155`: убедиться, что 3D-пластинки ресниц исчезли, глаза/брови/рэгдолл/ткань на месте, а кисть **«Лечить»** по голубому платью рядом с поясом берёт голубой цвет платья, а не коричневый пояс.
+
+### Решения и допущения
+- Вместо реимпорта FBX (который сбрасывает или рискует сломать Chaos Cloth / веса / PhysicsAsset) удаление ресниц выполнено прямо в `LOD0 MeshDescription` ассета `USkeletalMesh` по точным `FPolygonID`, выгруженным из того же ассета.
+- Внутренняя кайма век (`UV[9]`, `UV[10]`) сознательно оставлена — на сравнительном рендере с ней веки плотнее прилегают к глазному яблоку без микрозазора.
+
+### Открытые вопросы и риски
+- Живая интерактивная проверка мазка «Лечить» на границе голубого платья и коричневого пояса в окне UE 5.9 (пользователь проверит при открытии редактора).
+
+### Ответ пользователю
+> Готово: 3D-пластинки ресниц аккуратно удалены прямо в `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155.uasset` без потери рига, рэгдолла и ткани юбки, а инструмент «Лечить» (`HealInpaint`) в `IsrionMeshPaint v1.2.1` исправлен так, чтобы больше не подтягивать коричневый пояс на голубое платье. Всё собрано под UE 5.9, проверено автотестами и визуально, зафиксировано в `work-report` и запушено в GitHub (`IsrionMeshPaint v1.2.1`).

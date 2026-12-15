@@ -1834,13 +1834,45 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 		const FVector3f C3(CenterPos);
 		const FVector3f N3(CenterNorm.GetSafeNormal());
 
+		// Read-only reference buffers for HealInpaint / SmudgeBlur / CloneStamp (zero 64MB per-substep allocation!)
+		const TArray<FColor>& ReadRefBC = (StrokePreBaseColor.Num() == BaseColorPixels.Num()) ? StrokePreBaseColor : BaseColorPixels;
+		const TArray<FColor>& ReadRefNorm = (StrokePreNormal.Num() == NormalPixels.Num()) ? StrokePreNormal : NormalPixels;
+
 		if (Settings.ActiveTool == EIsrionPaintTool::HealInpaint)
 		{
-			// Tight front-surface ring right outside brush perimeter (capped at +2.8cm so skin never samples distant blue dress!)
-			const float RingOuter = Settings.BrushRadiusCm + FMath::Min(2.8f, Settings.BrushRadiusCm * 0.35f);
-			const float RingInner = Settings.BrushRadiusCm * 0.88f;
+			// Find the exact triangle under brush center to lock onto its UV island, surface plane & clean color
+			int32 CenterIsland = -1;
+			FColor CenterColSRGB(0, 0, 0, 255);
+			bool bHasCenterCol = false;
+			float BestCenterDistSq = FLT_MAX;
+			for (int32 TID : CandTris)
+			{
+				const FIsrionPaintTri& Tri = MeshCache.GetTriangles()[TID];
+				const FVector3f TC = (Tri.Pos[0] + Tri.Pos[1] + Tri.Pos[2]) / 3.0f;
+				const float D2 = FVector3f::DistSquared(TC, C3);
+				if (D2 < BestCenterDistSq)
+				{
+					BestCenterDistSq = D2;
+					CenterIsland = Tri.UVIslandId;
+					const FVector2f CUV = (Tri.UV[0] + Tri.UV[1] + Tri.UV[2]) / 3.0f;
+					const int32 CTX = FMath::Clamp(FMath::FloorToInt((CUV.X - FMath::FloorToFloat(CUV.X)) * Width), 0, Width - 1);
+					const int32 CTY = FMath::Clamp(FMath::FloorToInt((CUV.Y - FMath::FloorToFloat(CUV.Y)) * Height), 0, Height - 1);
+					CenterColSRGB = ReadRefBC[CTY * Width + CTX];
+					bHasCenterCol = true;
+				}
+			}
+			const float CenterSR = CenterColSRGB.R / 255.0f;
+			const float CenterSG = CenterColSRGB.G / 255.0f;
+			const float CenterSB = CenterColSRGB.B / 255.0f;
+			const float CenterLum = 0.2126f * CenterSR + 0.7152f * CenterSG + 0.0722f * CenterSB;
+			const bool bCenterIsCleanNonBlack = bHasCenterCol && (CenterLum >= 0.10f);
+
+			// Tight coplanar front-surface ring right outside brush perimeter (capped at +2.5cm)
+			const float RingOuter = Settings.BrushRadiusCm + FMath::Min(2.5f, Settings.BrushRadiusCm * 0.35f);
+			const float RingInner = Settings.BrushRadiusCm * 0.85f;
 			const float RingMinSq = FMath::Square(RingInner);
 			const float RingMaxSq = FMath::Square(RingOuter);
+			const float MaxPlaneOffset = FMath::Max(0.25f, Settings.BrushRadiusCm * 0.30f);
 
 			TArray<int32> RingTris;
 			MeshCache.GatherTrianglesInSphere(CenterPos, RingOuter * 1.05f, bMultiSharedSlots ? -1 : CurrentSlot.SlotIndex, RingTris);
@@ -1855,15 +1887,16 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 				FLinearColor Lin;
 				float Rough;
 				float Met;
+				float Weight; // 3D triangle area * UV-island affinity (eliminates dense-belt triangle bias!)
 			};
 			TArray<FHealSample> Samples;
 			Samples.Reserve(256);
 
-			auto AddSampleFromUV = [&](const FVector2f& UV)
+			auto AddSampleFromUV = [&](const FVector2f& UV, float SampleWeight)
 			{
 				const int32 TX = FMath::Clamp(FMath::FloorToInt((UV.X - FMath::FloorToFloat(UV.X)) * Width), 0, Width - 1);
 				const int32 TY = FMath::Clamp(FMath::FloorToInt((UV.Y - FMath::FloorToFloat(UV.Y)) * Height), 0, Height - 1);
-				const FColor C = BaseColorPixels[TY * Width + TX];
+				const FColor C = ReadRefBC[TY * Width + TX];
 				const float SR = C.R / 255.0f;
 				const float SG = C.G / 255.0f;
 				const float SB = C.B / 255.0f;
@@ -1875,62 +1908,95 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 				S.Lin = FLinearColor(C);
 				S.Rough = RMPixels[TY * Width + TX].G / 255.0f;
 				S.Met = RMPixels[TY * Width + TX].B / 255.0f;
+				S.Weight = FMath::Max(0.001f, SampleWeight);
 				Samples.Add(S);
 			};
 
 			for (int32 TID : RingTris)
 			{
 				const FIsrionPaintTri& Tri = MeshCache.GetTriangles()[TID];
-				if (Settings.bSurfaceNormalCheck && !N3.IsNearlyZero() && FVector3f::DotProduct(Tri.FaceNormal, N3) < 0.25f)
+				if (!N3.IsNearlyZero())
 				{
-					continue;
+					// Reject raised/angled edges like belt bevels & collars (>~56 deg from surface normal)
+					if (FVector3f::DotProduct(Tri.FaceNormal, N3) < 0.55f)
+					{
+						continue;
+					}
+					const FVector3f TriCenter = (Tri.Pos[0] + Tri.Pos[1] + Tri.Pos[2]) / 3.0f;
+					// Reject out-of-plane raised geometry (e.g. leather belt protruding above blue dress!)
+					if (FMath::Abs(FVector3f::DotProduct(TriCenter - C3, N3)) > MaxPlaneOffset)
+					{
+						continue;
+					}
+					const float DSq = FVector3f::DistSquared(TriCenter, C3);
+					if (DSq >= RingMinSq && DSq <= RingMaxSq)
+					{
+						const float TriArea = 0.5f * FVector3f::CrossProduct(Tri.Pos[1] - Tri.Pos[0], Tri.Pos[2] - Tri.Pos[0]).Size();
+						const float IslandBoost = (CenterIsland >= 0 && Tri.UVIslandId == CenterIsland) ? 4.0f : 1.0f;
+						AddSampleFromUV((Tri.UV[0] + Tri.UV[1] + Tri.UV[2]) / 3.0f, TriArea * IslandBoost);
+					}
 				}
-				const FVector3f TriCenter = (Tri.Pos[0] + Tri.Pos[1] + Tri.Pos[2]) / 3.0f;
-				const float DSq = FVector3f::DistSquared(TriCenter, C3);
-				if (DSq >= RingMinSq && DSq <= RingMaxSq)
+				else
 				{
-					AddSampleFromUV((Tri.UV[0] + Tri.UV[1] + Tri.UV[2]) / 3.0f);
+					const FVector3f TriCenter = (Tri.Pos[0] + Tri.Pos[1] + Tri.Pos[2]) / 3.0f;
+					const float DSq = FVector3f::DistSquared(TriCenter, C3);
+					if (DSq >= RingMinSq && DSq <= RingMaxSq)
+					{
+						const float TriArea = 0.5f * FVector3f::CrossProduct(Tri.Pos[1] - Tri.Pos[0], Tri.Pos[2] - Tri.Pos[0]).Size();
+						const float IslandBoost = (CenterIsland >= 0 && Tri.UVIslandId == CenterIsland) ? 4.0f : 1.0f;
+						AddSampleFromUV((Tri.UV[0] + Tri.UV[1] + Tri.UV[2]) / 3.0f, TriArea * IslandBoost);
+					}
 				}
 			}
 
-			// Fallback: sample clean perimeter vertices of CandTris if ring was sparse
+			// Fallback: sample clean perimeter vertices of CandTris (same plane & UV island preferred) if ring was sparse
 			if (Samples.Num() == 0)
 			{
 				for (int32 TID : CandTris)
 				{
 					const FIsrionPaintTri& Tri = MeshCache.GetTriangles()[TID];
-					if (Settings.bSurfaceNormalCheck && !N3.IsNearlyZero() && FVector3f::DotProduct(Tri.FaceNormal, N3) < 0.15f)
+					if (Settings.bSurfaceNormalCheck && !N3.IsNearlyZero() && FVector3f::DotProduct(Tri.FaceNormal, N3) < 0.25f)
 					{
 						continue;
 					}
+					const float TriArea = 0.5f * FVector3f::CrossProduct(Tri.Pos[1] - Tri.Pos[0], Tri.Pos[2] - Tri.Pos[0]).Size();
+					const float IslandBoost = (CenterIsland >= 0 && Tri.UVIslandId == CenterIsland) ? 4.0f : 1.0f;
 					for (int32 k = 0; k < 3; ++k)
 					{
 						if (FVector3f::DistSquared(Tri.Pos[k], C3) >= RingMinSq * 0.45f)
 						{
-							AddSampleFromUV(Tri.UV[k]);
+							AddSampleFromUV(Tri.UV[k], TriArea * IslandBoost);
 						}
 					}
 				}
 			}
 
-			// Robust dominant-cluster selection (discards outlier regions like a nearby blue dress when healing skin!)
+			// Area-weighted dominant-cluster selection (with affinity to non-black center color so blue dress never pulls brown belt!)
 			HealCount = 0;
 			if (Samples.Num() > 0)
 			{
-				// Cap cluster search to <= 96 evenly-spaced candidates for O(1) speed
 				const int32 Step = FMath::Max(1, Samples.Num() / 96);
-				const float ClusterTolSq = 0.16f * 0.16f * 3.0f;
+				const float ClusterTolSq = 0.14f * 0.14f * 3.0f;
+				const float CenterAffinityTolSq = 0.28f * 0.28f * 3.0f;
 				int32 BestCenterIdx = 0;
-				int32 BestSupport = -1;
+				float BestSupport = -1.0f;
 				for (int32 i = 0; i < Samples.Num(); i += Step)
 				{
-					int32 Support = 0;
+					float Support = 0.0f;
 					const FHealSample& A = Samples[i];
 					for (int32 j = 0; j < Samples.Num(); j += Step)
 					{
 						const FHealSample& B = Samples[j];
 						const float D2 = FMath::Square(A.SR - B.SR) + FMath::Square(A.SG - B.SG) + FMath::Square(A.SB - B.SB);
-						if (D2 <= ClusterTolSq) { ++Support; }
+						if (D2 <= ClusterTolSq) { Support += B.Weight; }
+					}
+					if (bCenterIsCleanNonBlack)
+					{
+						const float DistToCenter = FMath::Square(A.SR - CenterSR) + FMath::Square(A.SG - CenterSG) + FMath::Square(A.SB - CenterSB);
+						if (DistToCenter <= CenterAffinityTolSq)
+						{
+							Support *= 2.8f;
+						}
 					}
 					if (Support > BestSupport)
 					{
@@ -1941,30 +2007,27 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 
 				const FHealSample& ModeCol = Samples[BestCenterIdx];
 				FVector4f SumBC(0, 0, 0, 0);
-				float SumR = 0.0f, SumM = 0.0f;
+				float SumR = 0.0f, SumM = 0.0f, SumW = 0.0f;
 				for (const FHealSample& S : Samples)
 				{
 					const float D2 = FMath::Square(S.SR - ModeCol.SR) + FMath::Square(S.SG - ModeCol.SG) + FMath::Square(S.SB - ModeCol.SB);
 					if (D2 <= ClusterTolSq)
 					{
-						SumBC += FVector4f(S.Lin.R, S.Lin.G, S.Lin.B, 1.0f);
-						SumR += S.Rough;
-						SumM += S.Met;
+						SumBC += FVector4f(S.Lin.R * S.Weight, S.Lin.G * S.Weight, S.Lin.B * S.Weight, S.Weight);
+						SumR += S.Rough * S.Weight;
+						SumM += S.Met * S.Weight;
+						SumW += S.Weight;
 						++HealCount;
 					}
 				}
-				if (HealCount > 0)
+				if (HealCount > 0 && SumW > 1e-6f)
 				{
-					HealRingColor = FLinearColor(SumBC.X / HealCount, SumBC.Y / HealCount, SumBC.Z / HealCount, 1.0f);
-					HealRingRough = SumR / HealCount;
-					HealRingMet = SumM / HealCount;
+					HealRingColor = FLinearColor(SumBC.X / SumW, SumBC.Y / SumW, SumBC.Z / SumW, 1.0f);
+					HealRingRough = SumR / SumW;
+					HealRingMet = SumM / SumW;
 				}
 			}
 		}
-
-		// Read-only reference buffers for SmudgeBlur / CloneStamp (zero 64MB per-substep allocation!)
-		const TArray<FColor>& ReadRefBC = (StrokePreBaseColor.Num() == BaseColorPixels.Num()) ? StrokePreBaseColor : BaseColorPixels;
-		const TArray<FColor>& ReadRefNorm = (StrokePreNormal.Num() == NormalPixels.Num()) ? StrokePreNormal : NormalPixels;
 
 		// Clone Stamp UV lookup helper via mesh closest triangle
 		TArray<int32> CloneTris;

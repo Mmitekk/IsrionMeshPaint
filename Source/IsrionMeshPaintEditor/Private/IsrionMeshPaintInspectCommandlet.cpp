@@ -9,8 +9,11 @@
 #include "EditorReimportHandler.h"
 #include "EditorFramework/AssetImportData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "MeshDescription.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 #include "UObject/SavePackage.h"
 #include "Misc/PackageName.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 
@@ -24,6 +27,348 @@ UIsrionMeshPaintInspectCommandlet::UIsrionMeshPaintInspectCommandlet()
 
 int32 UIsrionMeshPaintInspectCommandlet::Main(const FString& Params)
 {
+	// Optional helper mode: strip sticking-out 3D eyelash plates directly inside SkeletalMesh LOD0 MeshDescription
+	// (preserves Skeleton, SkinWeights, PhysicsAsset/Ragdoll, Chaos Cloth assets, and Material Slots 100% intact!)
+	FString StripSKMPath;
+	if (FParse::Value(*Params, TEXT("-StripEyelashPlatesSKM="), StripSKMPath))
+	{
+		USkeletalMesh* SKM = LoadObject<USkeletalMesh>(nullptr, *StripSKMPath);
+		if (!SKM)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[StripEyelashes] FAIL: Cannot load SkeletalMesh %s"), *StripSKMPath);
+			return 20;
+		}
+		FMeshDescription* MD = SKM->GetMeshDescription(0);
+		if (!MD)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[StripEyelashes] FAIL: SkeletalMesh has no LOD0 MeshDescription"));
+			return 21;
+		}
+
+		const int32 PrePolys = MD->Polygons().Num();
+		const int32 PreVerts = MD->Vertices().Num();
+		const int32 PreCloth = SKM->GetMeshClothingAssets().Num();
+		const FString PrePA = SKM->GetPhysicsAsset() ? SKM->GetPhysicsAsset()->GetName() : TEXT("None");
+		const FString PreSkel = SKM->GetSkeleton() ? SKM->GetSkeleton()->GetName() : TEXT("None");
+
+		TVertexAttributesConstRef<FVector3f> Positions = MD->GetVertexPositions();
+		TArray<FPolygonID> PolysToDelete;
+		const int32 PreTris = MD->Triangles().Num();
+
+		auto DumpFaceRegionObj = [](const FMeshDescription* SrcMD, const FString& OutPath)
+		{
+			if (!SrcMD || OutPath.IsEmpty()) { return; }
+			TVertexAttributesConstRef<FVector3f> SrcPos = SrcMD->GetVertexPositions();
+			TVertexInstanceAttributesConstRef<FVector2f> SrcUVs = SrcMD->VertexInstanceAttributes().GetAttributesRef<FVector2f>(FName(TEXT("TextureCoordinate")));
+			const bool bHasUVs = SrcUVs.IsValid();
+
+			FString ObjText;
+			ObjText.Reserve(512 * 1024);
+			FString PidText;
+			PidText.Reserve(64 * 1024);
+			TMap<int32, int32> VertToObjIdx;
+			TMap<int32, int32> VIToUVIdx;
+			int32 NextVIdx = 1;
+			int32 NextUVIdx = 1;
+			struct FObjFace { int32 V[3]; int32 UV[3]; int32 PID; };
+			TArray<FObjFace> ObjFaces;
+
+			for (const FPolygonID PID : SrcMD->Polygons().GetElementIDs())
+			{
+				for (const FTriangleID TID : SrcMD->GetPolygonTriangles(PID))
+				{
+					const TArrayView<const FVertexInstanceID> TVIs = SrcMD->GetTriangleVertexInstances(TID);
+					if (TVIs.Num() < 3) { continue; }
+					const FVertexID V0 = SrcMD->GetVertexInstanceVertex(TVIs[0]);
+					const FVertexID V1 = SrcMD->GetVertexInstanceVertex(TVIs[1]);
+					const FVertexID V2 = SrcMD->GetVertexInstanceVertex(TVIs[2]);
+					const FVector3f P0 = SrcPos[V0];
+					const FVector3f P1 = SrcPos[V1];
+					const FVector3f P2 = SrcPos[V2];
+					if (FMath::Max3(P0.Z, P1.Z, P2.Z) < 148.0f) { continue; }
+					auto GetOrAddV = [&](FVertexID VID, const FVector3f& P) -> int32
+					{
+						if (int32* Found = VertToObjIdx.Find(VID.GetValue())) { return *Found; }
+						const int32 Idx = NextVIdx++;
+						VertToObjIdx.Add(VID.GetValue(), Idx);
+						ObjText += FString::Printf(TEXT("v %.6f %.6f %.6f\n"), P.X * 0.01f, -P.Y * 0.01f, P.Z * 0.01f);
+						return Idx;
+					};
+					auto GetOrAddUV = [&](FVertexInstanceID VI) -> int32
+					{
+						if (!bHasUVs) { return 0; }
+						if (int32* Found = VIToUVIdx.Find(VI.GetValue())) { return *Found; }
+						const int32 Idx = NextUVIdx++;
+						VIToUVIdx.Add(VI.GetValue(), Idx);
+						const FVector2f UV = SrcUVs.Get(VI, 0);
+						ObjText += FString::Printf(TEXT("vt %.6f %.6f\n"), UV.X, 1.0f - UV.Y);
+						return Idx;
+					};
+					FObjFace Face;
+					Face.V[0] = GetOrAddV(V0, P0); Face.V[1] = GetOrAddV(V1, P1); Face.V[2] = GetOrAddV(V2, P2);
+					Face.UV[0] = GetOrAddUV(TVIs[0]); Face.UV[1] = GetOrAddUV(TVIs[1]); Face.UV[2] = GetOrAddUV(TVIs[2]);
+					Face.PID = PID.GetValue();
+					ObjFaces.Add(Face);
+				}
+			}
+			for (const FObjFace& F : ObjFaces)
+			{
+				if (bHasUVs)
+				{
+					ObjText += FString::Printf(TEXT("f %d/%d %d/%d %d/%d\n"), F.V[0], F.UV[0], F.V[1], F.UV[1], F.V[2], F.UV[2]);
+				}
+				else
+				{
+					ObjText += FString::Printf(TEXT("f %d %d %d\n"), F.V[0], F.V[1], F.V[2]);
+				}
+				PidText += FString::Printf(TEXT("%d\n"), F.PID);
+			}
+			FFileHelper::SaveStringToFile(ObjText, *OutPath);
+			FFileHelper::SaveStringToFile(PidText, *(OutPath + TEXT(".pids.txt")));
+			UE_LOG(LogTemp, Display, TEXT("[StripEyelashes] Dumped face OBJ (%d verts, %d tris, UVs=%d) -> %s"), NextVIdx - 1, ObjFaces.Num(), bHasUVs ? 1 : 0, *OutPath);
+		};
+
+		FString PolyIDsFile;
+		FString LashTrisFile;
+		FString CentroidsFile;
+		if (FParse::Value(*Params, TEXT("-PolyIDsFile="), PolyIDsFile))
+		{
+			TArray<FString> Lines;
+			if (!FFileHelper::LoadFileToStringArray(Lines, *PolyIDsFile))
+			{
+				UE_LOG(LogTemp, Error, TEXT("[StripEyelashes] FAIL: Cannot read PolyIDs file %s"), *PolyIDsFile);
+				return 25;
+			}
+			TSet<int32> UniquePids;
+			for (const FString& Line : Lines)
+			{
+				const FString Trimmed = Line.TrimStartAndEnd();
+				if (Trimmed.IsEmpty()) { continue; }
+				const int32 PidVal = FCString::Atoi(*Trimmed);
+				const FPolygonID PID(PidVal);
+				if (MD->IsPolygonValid(PID) && !UniquePids.Contains(PidVal))
+				{
+					UniquePids.Add(PidVal);
+					PolysToDelete.Add(PID);
+				}
+			}
+			UE_LOG(LogTemp, Display, TEXT("[StripEyelashes] Loaded %d unique valid PolygonIDs from %s"), PolysToDelete.Num(), *PolyIDsFile);
+		}
+		else if (FParse::Value(*Params, TEXT("-LashTrisFile="), LashTrisFile))
+		{
+			TArray<FString> Lines;
+			if (!FFileHelper::LoadFileToStringArray(Lines, *LashTrisFile))
+			{
+				UE_LOG(LogTemp, Error, TEXT("[StripEyelashes] FAIL: Cannot read lash tris file %s"), *LashTrisFile);
+				return 25;
+			}
+			struct FTargetTri { FVector3f V[3]; bool bMatched = false; };
+			TArray<FTargetTri> TargetTris;
+			TargetTris.Reserve(Lines.Num());
+			for (const FString& Line : Lines)
+			{
+				TArray<FString> Parts;
+				Line.TrimStartAndEnd().ParseIntoArrayWS(Parts);
+				if (Parts.Num() >= 9)
+				{
+					FTargetTri T;
+					T.V[0] = FVector3f(FCString::Atof(*Parts[0]), FCString::Atof(*Parts[1]), FCString::Atof(*Parts[2]));
+					T.V[1] = FVector3f(FCString::Atof(*Parts[3]), FCString::Atof(*Parts[4]), FCString::Atof(*Parts[5]));
+					T.V[2] = FVector3f(FCString::Atof(*Parts[6]), FCString::Atof(*Parts[7]), FCString::Atof(*Parts[8]));
+					TargetTris.Add(T);
+				}
+			}
+
+			// Exact diagonal-invariant 3-vertex subset match: a polygon (tri or quad) is an eyelash face
+			// iff all 3 vertices of any target eyelash triangle are contained in the polygon's vertex set.
+			constexpr float VertTolSq = 0.04f * 0.04f;
+			int32 DeletedTrisEst = 0;
+			for (const FPolygonID PID : MD->Polygons().GetElementIDs())
+			{
+				TArray<FVector3f, TInlineAllocator<8>> PolyVerts;
+				FVector3f PolySum = FVector3f::ZeroVector;
+				for (const FTriangleID TID : MD->GetPolygonTriangles(PID))
+				{
+					const TArrayView<const FVertexInstanceID> TVIs = MD->GetTriangleVertexInstances(TID);
+					for (const FVertexInstanceID VID : TVIs)
+					{
+						const FVector3f P = Positions[MD->GetVertexInstanceVertex(VID)];
+						bool bDup = false;
+						for (const FVector3f& Existing : PolyVerts)
+						{
+							if (FVector3f::DistSquared(Existing, P) < 1e-6f) { bDup = true; break; }
+						}
+						if (!bDup)
+						{
+							PolyVerts.Add(P);
+							PolySum += P;
+						}
+					}
+				}
+				if (PolyVerts.Num() < 3) { continue; }
+				const FVector3f PC = PolySum / static_cast<float>(PolyVerts.Num());
+				if (PC.Z < 155.0f || PC.Z > 165.0f || FMath::Abs(PC.X) > 7.0f || FMath::Abs(PC.Y) < 6.0f)
+				{
+					continue;
+				}
+
+				bool bDeletePoly = false;
+				for (FTargetTri& T : TargetTris)
+				{
+					auto MatchesSet = [&](float YSign) -> bool
+					{
+						for (int32 k = 0; k < 3; ++k)
+						{
+							const FVector3f TargetP(T.V[k].X, T.V[k].Y * YSign, T.V[k].Z);
+							bool bFound = false;
+							for (const FVector3f& PV : PolyVerts)
+							{
+								if (FVector3f::DistSquared(PV, TargetP) <= VertTolSq)
+								{
+									bFound = true;
+									break;
+								}
+							}
+							if (!bFound) { return false; }
+						}
+						return true;
+					};
+					if (MatchesSet(1.0f) || MatchesSet(-1.0f))
+					{
+						T.bMatched = true;
+						bDeletePoly = true;
+					}
+				}
+				if (bDeletePoly)
+				{
+					PolysToDelete.Add(PID);
+					DeletedTrisEst += MD->GetPolygonTriangles(PID).Num();
+				}
+			}
+
+			int32 MatchedTargets = 0;
+			for (const FTargetTri& T : TargetTris) { if (T.bMatched) { ++MatchedTargets; } }
+			UE_LOG(LogTemp, Display, TEXT("[StripEyelashes] Loaded %d target tris -> matched %d/%d target tris across %d polygons (%d LOD0 tris)"),
+				TargetTris.Num(), MatchedTargets, TargetTris.Num(), PolysToDelete.Num(), DeletedTrisEst);
+		}
+		else if (FParse::Value(*Params, TEXT("-PolyCentroidsFile="), CentroidsFile))
+		{
+			TArray<FString> Lines;
+			if (!FFileHelper::LoadFileToStringArray(Lines, *CentroidsFile))
+			{
+				UE_LOG(LogTemp, Error, TEXT("[StripEyelashes] FAIL: Cannot read centroids file %s"), *CentroidsFile);
+				return 25;
+			}
+			TArray<FVector3f> TargetCentroids;
+			TargetCentroids.Reserve(Lines.Num());
+			for (const FString& Line : Lines)
+			{
+				TArray<FString> Parts;
+				Line.TrimStartAndEnd().ParseIntoArrayWS(Parts);
+				if (Parts.Num() >= 3)
+				{
+					TargetCentroids.Add(FVector3f(FCString::Atof(*Parts[0]), FCString::Atof(*Parts[1]), FCString::Atof(*Parts[2])));
+				}
+			}
+
+			// Match exact target triangles inside each LOD0 polygon (handles both tris and quads cleanly!)
+			constexpr float MatchDistSq = 0.08f * 0.08f;
+			int32 MatchedTris = 0;
+			for (const FPolygonID PID : MD->Polygons().GetElementIDs())
+			{
+				bool bDeletePoly = false;
+				for (const FTriangleID TID : MD->GetPolygonTriangles(PID))
+				{
+					const TArrayView<const FVertexInstanceID> TVIs = MD->GetTriangleVertexInstances(TID);
+					if (TVIs.Num() < 3) { continue; }
+					const FVector3f P0 = Positions[MD->GetVertexInstanceVertex(TVIs[0])];
+					const FVector3f P1 = Positions[MD->GetVertexInstanceVertex(TVIs[1])];
+					const FVector3f P2 = Positions[MD->GetVertexInstanceVertex(TVIs[2])];
+					const FVector3f TC = (P0 + P1 + P2) / 3.0f;
+					if (TC.Z < 155.0f || TC.Z > 165.0f || FMath::Abs(TC.X) > 7.0f || FMath::Abs(TC.Y) < 6.0f)
+					{
+						continue;
+					}
+					for (const FVector3f& TargetC : TargetCentroids)
+					{
+						if (FVector3f::DistSquared(TC, TargetC) <= MatchDistSq
+							|| FVector3f::DistSquared(FVector3f(TC.X, -TC.Y, TC.Z), TargetC) <= MatchDistSq)
+						{
+							++MatchedTris;
+							bDeletePoly = true;
+							break;
+						}
+					}
+					if (bDeletePoly) { break; }
+				}
+				if (bDeletePoly)
+				{
+					PolysToDelete.Add(PID);
+				}
+			}
+			UE_LOG(LogTemp, Display, TEXT("[StripEyelashes] Loaded %d target tri centroids -> matched %d tris across %d polygons in LOD0 MeshDescription"),
+				TargetCentroids.Num(), MatchedTris, PolysToDelete.Num());
+		}
+
+		FString DumpFaceObj;
+		FParse::Value(*Params, TEXT("-DumpFaceObj="), DumpFaceObj);
+
+		if (PolysToDelete.Num() == 0)
+		{
+			if (!DumpFaceObj.IsEmpty())
+			{
+				DumpFaceRegionObj(MD, DumpFaceObj);
+				UE_LOG(LogTemp, Display, TEXT("=== DUMP FACE OBJ PASS ==="));
+				return 0;
+			}
+			UE_LOG(LogTemp, Warning, TEXT("[StripEyelashes] No eyelash plate polygons matched (already stripped?)."));
+			return 0;
+		}
+
+		SKM->ModifyMeshDescription(0, true);
+		MD->DeletePolygons(PolysToDelete);
+		FElementIDRemappings Remappings;
+		MD->Compact(Remappings);
+
+		USkeletalMesh::FCommitMeshDescriptionParams CommitParams;
+		CommitParams.bMarkPackageDirty = true;
+		if (!SKM->CommitMeshDescription(0, CommitParams))
+		{
+			UE_LOG(LogTemp, Error, TEXT("[StripEyelashes] FAIL: CommitMeshDescription(0) returned false"));
+			return 22;
+		}
+		SKM->PostEditChange();
+
+		UPackage* Pkg = SKM->GetOutermost();
+		Pkg->MarkPackageDirty();
+		const FString FileName = FPackageName::LongPackageNameToFilename(Pkg->GetName(), FPackageName::GetAssetPackageExtension());
+		FSavePackageArgs SaveArgs;
+		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+		if (!UPackage::SavePackage(Pkg, SKM, *FileName, SaveArgs))
+		{
+			UE_LOG(LogTemp, Error, TEXT("[StripEyelashes] FAIL: SavePackage failed for %s"), *FileName);
+			return 23;
+		}
+
+		// Optional verification OBJ dump of head/face region directly from the committed LOD0 MeshDescription
+		if (!DumpFaceObj.IsEmpty())
+		{
+			DumpFaceRegionObj(SKM->GetMeshDescription(0), DumpFaceObj);
+		}
+
+		UE_LOG(LogTemp, Display, TEXT("[StripEyelashes] PreVerts=%d PrePolys=%d PreTris=%d -> DeletedPolys=%d | PostVerts=%d PostPolys=%d PostTris=%d | Skel=%s PA=%s ClothAssets=%d Mats=%d"),
+			PreVerts, PrePolys, PreTris, PolysToDelete.Num(),
+			MD->Vertices().Num(), MD->Polygons().Num(), MD->Triangles().Num(),
+			*PreSkel, *PrePA, SKM->GetMeshClothingAssets().Num(), SKM->GetMaterials().Num());
+		if (SKM->GetMeshClothingAssets().Num() != PreCloth)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[StripEyelashes] FAIL: ClothingAssets count changed (%d -> %d)!"), PreCloth, SKM->GetMeshClothingAssets().Num());
+			return 24;
+		}
+		UE_LOG(LogTemp, Display, TEXT("=== STRIP EYELASH PLATES SKM PASS ==="));
+		return 0;
+	}
+
 	// Optional helper mode: clean FBX reimport preserving existing material slots
 	FString ReimportFBX, TargetAsset;
 	if (FParse::Value(*Params, TEXT("-ReimportFBX="), ReimportFBX) && FParse::Value(*Params, TEXT("-TargetAsset="), TargetAsset))
