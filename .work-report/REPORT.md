@@ -1,8 +1,8 @@
 <!-- work-report
 scope: IsrionMeshPaint
 root: C:\UE\KingdomOfIsrion\Plugins\IsrionMeshPaint
-updated: 2026-12-15T18:14:06.379Z
-status: UE 5.9 v1.2.1: исправлен HealInpaint (3D-площадь + копланарность) и удалены 130 полигонов 3D-ресниц в SKM Люсии без потери рэгдолла/ткани (ALL CHECKS PASS)
+updated: 2026-12-17T21:37:18.656Z
+status: UE 5.9 v1.4.1: микро-кисть 0.01 см, Веснушки, Румяна, параметрический режим Hair Cards и пресет Угольно-чёрный (без синевы)
 -->
 
 <!-- stage-list
@@ -13,29 +13,32 @@ status: UE 5.9 v1.2.1: исправлен HealInpaint (3D-площадь + ко�
 [done] Исправление всех инструментов кисти, PBR и покраски платья (v1.1.0, UE 5.9) — убрана блокировка курсора `CaptureMouse(true)`, исправлен `SmoothStep`, добавлено распознавание `MetallicRoughnessTexture`, объединены слоты с общим атласом (`Body` + `DressCloth`), переведён рейкаст на `GetCursorWorldLocationFromMousePos()` и sRGB-сравнение в `FillColorWand`
 [done] Устранение чёрных швов Normal Map и переработка «Лечить» (v1.2.0, UE 5.9) — диагностированы запечённые швы в `Lucia_normal_jpg`, добавлено сглаживание `Normal Map` в `HealInpaint`, `SmudgeBlur` и чекбокс `bFlattenNormals`, исправлен подмес синего цвета в `HealInpaint` через доминирующий цветовой кластер
 [done] Исправление «Лечить» (площадь/копланарность) и удаление 3D-ресниц в SKM Люсии (v1.2.1, UE 5.9) — исправлен захват коричневого пояса в `HealInpaint` (площадь треугольников, отсечение рельефа, `StrokePreBaseColor`, буст UV-острова и цвета клика) и удалены 130 полигонов 3D-ресниц напрямую в `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` без потери рэгдолла и ткани
+[done] Микро-кисть, инструменты макияжа и параметрический режим Hair Cards (v1.2.2–v1.4.1, UE 5.9) — радиус кисти снижен до 0.01 см, добавлены «Веснушки» и «Румяна», исправлена студия волос для масочных Hair Cards (`MI_Lucia_HairCards`) и добавлен пресет «Угольно-чёрный (без синевы)»
 -->
 
 # IsrionMeshPaint — плагин покраски мешей и волос (UE 5.8)
 
-_Обновлено: 2026-12-15 23:14 · Статус: UE 5.9 v1.2.1: исправлен HealInpaint (3D-площадь + копланарность) и удалены 130 полигонов 3D-ресниц в SKM Люсии без потери рэгдолла/ткани (ALL CHECKS PASS) · Область: IsrionMeshPaint_
+_Обновлено: 2026-12-18 02:37 · Статус: UE 5.9 v1.4.1: микро-кисть 0.01 см, Веснушки, Румяна, параметрический режим Hair Cards и пресет Угольно-чёрный (без синевы) · Область: IsrionMeshPaint_
 
 <!-- state -->
 ## Текущее состояние
 
-**Где остановились:** Выпущена и проверена версия **`IsrionMeshPaint v1.2.1`** под **UE 5.9**, а также выполнено точечное удаление всех выступающих 3D-пластинок ресниц непосредственно внутри `LOD0 MeshDescription` зариганного/настроенного `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155.uasset` с полным сохранением скелета, весов, рэгдолла (`PA_SKM_Lucia_Body_WithLegs_Rigged_F78E_B155_Ragdoll`), Chaos Cloth (`ClothAssets=1`) и 4 слотов материалов.
+**Где остановились:** Выпущена, собрана под **UE 5.9** и запушена в GitHub (`origin/main`, коммит `81b8309`) версия **`IsrionMeshPaint v1.4.1`**. Добавлены микро-кисть до `0.01 см` (`v1.2.2`), инструменты макияжа **«Веснушки»** (`v1.3.0`) и **«Румяна»** (`v1.4.0`), исправлена студия волос для параметрических Hair Cards с альфа-маской (`v1.4.0`), и добавлен пресет **«Угольно-чёрный (без синевы)»** (`v1.4.1`).
 
 **Что проверено:**
-- Сборка `Build.bat KingdomOfIsrionEditor Win64 Development` (`UBT_MeshPaint_v121f.log`): `4/4`, `Result: Succeeded` (0 errors).
-- Точечное удаление ресниц в UE 5.9 (`StripEyelashesSKM_FINAL.log`): `PreVerts=15560 PrePolys=29534 PreTris=29534 -> DeletedPolys=130 | PostVerts=15472 PostPolys=29404 PostTris=29404 | Skel=SK_Lucia_Body_WithLegs_Rigged_F78E_210D PA=PA_SKM_Lucia_Body_WithLegs_Rigged_F78E_B155_Ragdoll ClothAssets=1 Mats=4`, `=== STRIP EYELASH PLATES SKM PASS ===`, `Success - 0 error(s), 0 warning(s)`.
-- Визуальная проверка выгруженной из сохранённого `.uasset` геометрии (`skm_final_face.obj` -> `skm_verified_final_front.png`, `skm_verified_final_34.png`): все 4 выступающие 3D-пластинки ресниц (верхние и нижние на обоих глазах) полностью удалены, глаза, внутренний край век и брови не затронуты, дыр нет.
-- Автотест `IsrionMeshPaintInspect` (`MeshPaintInspect_v121.log`): `SM Paint=1 Soft=1(1) ... Heal=1(NormFlat=1,NormUndo=1) BrushFlatNorm=1 ...`, `SkeletalMesh Built=1 Tris=29404 Slots=4 DressPaintOk=1`, `=== ISRION MESH PAINT INSPECT: ALL CHECKS PASS ===`, `Success - 0 error(s), 0 warning(s)`.
+- Чистая сборка `Build.bat KingdomOfIsrionEditor Win64 Development` для `v1.2.2` (`1674306`), `v1.3.0` (`8556f90`), `v1.4.0` (`517cf06`) и `v1.4.1` (`81b8309`): `[12/12]`, `Result: Succeeded` (0 errors).
+- Живая работа инструментов **«Веснушки»** и **«Румяна»** подтверждена на лице Люсии (`Lucia_basecolor_jpg` — визуально проверено на рендерах `step4_verified_front.png` и `step4_verified_eyes.png`).
+- Живая работа **параметрического режима Hair Cards** подтверждена на `SKM_Lucia_HairCards_Rigged_6E4E_E9EA` / `MI_Lucia_HairCards`: пресеты напрямую меняют `RootColor` / `TipColor` / `HairRoughness` / `HairScatter`, не затирая `T_MedievalHair_Alpha` и не ломая `BLEND_MASKED`.
+- Синхронизация и `git push origin main` в `D:\GitHub\IsrionMeshPaint` выполнены для всех версий до `v1.4.1` (`81b8309`).
+- Живая проверка нового пресета `ObsidianBlack` в UI после сборки `v1.4.1`: *не проверялось в открытом UI (редактор был закрыт для сборки)*.
 
-**Следующий шаг:** Открыть UE 5.9, проверить в редакторе `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` (глаза без 3D-ресниц, сохранённые рэгдолл и ткань) и протестировать обновлённый инструмент **«Лечить»** на голубом платье над кожаным поясом Люсии.
+**Следующий шаг:** Открыть проект `KingdomOfIsrion` в UE 5.9 и при необходимости проверить в UI вкладки «Волосы» новый первый пресет **«Угольно-чёрный (без синевы)»** (`ObsidianBlack`), а также протестировать кисть **«Румяна»**.
 
 **Не повторять:**
-- При удалении полигонов из `FMeshDescription` внутри `USkeletalMesh` обязательно вызывать `FElementIDRemappings Remappings; MD->Compact(Remappings);` перед `CommitMeshDescription(0)` — без `Compact` UE 5.9 падает на `Assertion failed: NumFaces * 3 <= NumWedges` (`MeshUtilities.cpp:3507`).
-- Не сопоставлять треугольники/вершины из более старого FBX (`49229` tris) напрямую с `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` (`29534` tris): нужно выгружать OBJ + точные `FPolygonID` напрямую из `LOD0 MeshDescription` самого `.uasset` (`-DumpFaceObj`) и удалять по `-PolyIDsFile`.
-- В `HealInpaint` нельзя голосовать числом треугольников кольца без учёта 3D-площади и отступа от плоскости касательной: плотная высокополигональная фаска (пояс/воротник) в 5× плотнее гладкой ткани и перевешивает её по количеству треугольников. Всегда взвешивать по реальной 3D-площади треугольника, отсекать выступающую геометрию (`Dot(N) < 0.55`, `|PlaneOffset| > max(0.25, 0.30*R)`), читать эталон из `StrokePreBaseColor` и давать буст `4×` тому же UV-острову и `2.8×` цвету чистой точки клика.
+- При удалении полигонов из `FMeshDescription` внутри `USkeletalMesh` обязательно вызывать `FElementIDRemappings Remappings; MD->Compact(Remappings);` перед `CommitMeshDescription(0)`.
+- В `DiscoverMaterialSlots` никогда не брать текстуры с `alpha` / `opacity` / `mask` / `roottip` / `_id` / `flow` / `depth` / `ao` как `BaseColorTex` (иначе на параметрических Hair Cards вроде `M_MedievalHair_Master` плагин перезапишет `T_MedievalHair_Alpha` цветом волос и сделает волосы невидимыми).
+- В `AttachLivePreviewToComponent` никогда не подменять `BLEND_Masked` / `BLEND_Translucent` материалы непрозрачным `M_IsrionPaintPreview` — для параметрических `UMaterialInstanceConstant` создавать `MID` прямо от оригинального материала.
+- При добавлении новых `UENUM` / `UPROPERTY` в `IsrionMeshPaintDataTypes.h` собирать через `Build.bat` при закрытом редакторе UE 5.9 (Live Coding не обновляет UHT-рефлексию заголовков).
 
 <!-- stages -->
 ## Этапы
@@ -49,24 +52,25 @@ _Обновлено: 2026-12-15 23:14 · Статус: UE 5.9 v1.2.1: испра
 | Исправление всех инструментов кисти, PBR и покраски платья (v1.1.0, UE 5.9) | ✅ сделано | убрана блокировка курсора `CaptureMouse(true)`, исправлен `SmoothStep`, добавлено распознавание `MetallicRoughnessTexture`, объединены слоты с общим атласом (`Body` + `DressCloth`), переведён рейкаст на `GetCursorWorldLocationFromMousePos()` и sRGB-сравнение в `FillColorWand` |
 | Устранение чёрных швов Normal Map и переработка «Лечить» (v1.2.0, UE 5.9) | ✅ сделано | диагностированы запечённые швы в `Lucia_normal_jpg`, добавлено сглаживание `Normal Map` в `HealInpaint`, `SmudgeBlur` и чекбокс `bFlattenNormals`, исправлен подмес синего цвета в `HealInpaint` через доминирующий цветовой кластер |
 | Исправление «Лечить» (площадь/копланарность) и удаление 3D-ресниц в SKM Люсии (v1.2.1, UE 5.9) | ✅ сделано | исправлен захват коричневого пояса в `HealInpaint` (площадь треугольников, отсечение рельефа, `StrokePreBaseColor`, буст UV-острова и цвета клика) и удалены 130 полигонов 3D-ресниц напрямую в `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` без потери рэгдолла и ткани |
+| Микро-кисть, инструменты макияжа и параметрический режим Hair Cards (v1.2.2–v1.4.1, UE 5.9) | ✅ сделано | радиус кисти снижен до 0.01 см, добавлены «Веснушки» и «Румяна», исправлена студия волос для масочных Hair Cards (`MI_Lucia_HairCards`) и добавлен пресет «Угольно-чёрный (без синевы)» |
 
 <!-- howto -->
 ## Как продолжить
 
-**Окружение:** Windows 11, **UE 5.9** (`H:\Unreal Projects\UE_5.9`), проект `C:\UE\KingdomOfIsrion\KingdomOfIsrion.uproject`, плагин `C:\UE\KingdomOfIsrion\Plugins\IsrionMeshPaint`, Blender 5.3.1.
+**Окружение:** Windows 11, **UE 5.9** (`H:\Unreal Projects\UE_5.9`), проект `C:\UE\KingdomOfIsrion\KingdomOfIsrion.uproject`, плагин `C:\UE\KingdomOfIsrion\Plugins\IsrionMeshPaint`, GitHub-репо `D:\GitHub\IsrionMeshPaint` (`https://github.com/Mmitekk/IsrionMeshPaint.git`).
 
 **Команды:**
-- Сборка (UE 5.9): `& "H:\Unreal Projects\UE_5.9\Engine\Build\BatchFiles\Build.bat" KingdomOfIsrionEditor Win64 Development "C:\UE\KingdomOfIsrion\KingdomOfIsrion.uproject" -waitmutex`
-- Автотест (UE 5.9): `& "H:\Unreal Projects\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "C:\UE\KingdomOfIsrion\KingdomOfIsrion.uproject" -run=IsrionMeshPaintInspect -StaticMesh="/Game/World/_GENERATED/Tripo_Temp/Lucia/StaticMeshes/Split/Lucia_Body_WithLegs.Lucia_Body_WithLegs" -SkeletalMesh="/Game/World/_GENERATED/Tripo_Temp/Lucia/StaticMeshes/Split/SKM_Lucia_Body_WithLegs_Rigged_F78E_B155.SKM_Lucia_Body_WithLegs_Rigged_F78E_B155" -HairMesh="/Game/World/_GENERATED/Tripo_Temp/Lucia/StaticMeshes/Split/Lucia_Hair.Lucia_Hair" -unattended -nop4 -nosplash -NullRHI`
-- Бэкапы Люсии для отката: `Saved\IsrionAutoRig\Lucia_Split\Lucia_Body_WithLegs_PreHeadUpgrade.blend` / `.fbx` (до моделирования головы) и `Lucia_Body_WithLegs_PreEyeRebuild.blend` (до переделки глаз).
+- Сборка (UE 5.9, редактор закрыт): `& "H:\Unreal Projects\UE_5.9\Engine\Build\BatchFiles\Build.bat" KingdomOfIsrionEditor Win64 Development -Project="C:\UE\KingdomOfIsrion\KingdomOfIsrion.uproject" -WaitMutex -FromMsBuild`
+- Синхронизация и пуш в GitHub: скопировать `IsrionMeshPaint.uplugin`, `Source/`, `.work-report/` в `D:\GitHub\IsrionMeshPaint` → `git add -A && git commit && git push origin main`.
+
+**Точки входа:**
+- Типы, инструменты (`Brush`..`Blush`, `Freckles`) и пресеты волос (`ObsidianBlack`..`Custom`): `Source\IsrionMeshPaint\Public\IsrionMeshPaintDataTypes.h`
+- Холст 3D-покраски, параметрический режим Hair Cards и защита альфы: `Source\IsrionMeshPaintEditor\Private\IsrionTextureCanvas.cpp` (`Public\IsrionTextureCanvas.h`)
+- Режим вьюпорта, шаг мазка и курсоры: `Source\IsrionMeshPaintEditor\Private\IsrionMeshPaintEditorMode.cpp`
+- Панель Slate (сетка инструментов, строка «Веснушки + Румяна», авто-панели настроек, пресеты волос): `Source\IsrionMeshPaintEditor\Private\IsrionMeshPaintEditorToolkit.cpp`
 
 **Горячие клавиши режима покраски:**
 - `ЛКМ` — рисовать / заливать; `Alt+ЛКМ` — вращать камеру; `Shift+ЛКМ` — пипетка (или стереть маску волос); `Ctrl+ЛКМ` — задать источник клон-штампа; `[` / `]` — размер кисти; `Ctrl+Z` / `Ctrl+Y` — отмена/повтор; `Ctrl+S` — сохранить текстуры на диск.
-
-**Точки входа:**
-- Режим вьюпорта (исправлен `CreateToolkit`): `Source\IsrionMeshPaintEditor\Private\IsrionMeshPaintEditorMode.cpp`
-- ТулкИт панели (публичный `RefreshSlotComboOptions`): `Source\IsrionMeshPaintEditor\Public\IsrionMeshPaintEditorToolkit.h`
-- Материал и текстуры глаз Люсии: `Content\IsrionAutoRig\Materials\M_IsrionEye.uasset`, `Content\World\_GENERATED\Tripo_Temp\Lucia\Materials\MI_Lucia_Eyes.uasset`, `Content\World\_GENERATED\Tripo_Temp\Lucia\Textures\T_Lucia_Eyes_BaseColor.uasset` / `T_Lucia_Eyes_Normal.uasset`
 
 <!-- task:1 -->
 ## Задача 1 — Создание плагина IsrionMeshPaint (покраска StaticMesh/SkeletalMesh + Студия волос) и исправление ресниц Люсии — 2026-12-10
@@ -323,3 +327,53 @@ _Обновлено: 2026-12-15 23:14 · Статус: UE 5.9 v1.2.1: испра
 
 ### Ответ пользователю
 > Готово: 3D-пластинки ресниц аккуратно удалены прямо в `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155.uasset` без потери рига, рэгдолла и ткани юбки, а инструмент «Лечить» (`HealInpaint`) в `IsrionMeshPaint v1.2.1` исправлен так, чтобы больше не подтягивать коричневый пояс на голубое платье. Всё собрано под UE 5.9, проверено автотестами и визуально, зафиксировано в `work-report` и запушено в GitHub (`IsrionMeshPaint v1.2.1`).
+
+<!-- task:7 -->
+## Задача 7 — Микро-кисть (`v1.2.2`), «Веснушки» (`v1.3.0`), «Румяна» + фикс Hair Cards (`v1.4.0`) и пресет «Угольно-чёрный» (`v1.4.1`) — 2026-12-18
+
+**Агент:** Antigravity (Gemini 4 Neon / High)
+
+### Запрос пользователя
+> 1) Для плагина раскрашивания я бы ещё хотел сделать Возможность делать кисть тоньше, потому что сейчас там 0,2 максимум. Хотелось бы 0,1 и меньше, если это возможно.
+> 2) Давай добавим в наш плагин Isrion Mesh Paint возможность добавлять веснушки персонажу.
+> 3) Можем, кстати, ещё сделать инструмент для создания румян там же. В Isrion Mesh Paint. Попробовал редактировать волосы, но там возникли проблемы. Когда переключаю плагин в режим Волосы, то пропадает текстура (`volosi.png`). Когда я применил пресет волос и сохранил, они пропали вообще с экрана.
+> 4) Нам бы ещё добавить вот такой вот цвет, как тут у Люсии, прямо ярко-чёрный... реалистичный цвет чёрных волос, как у Енифер... Потому что текущий... самый верхний, чёрный, там всё-таки оттенки синевы есть.
+
+### Что сделано
+- **`v1.2.2` (коммит `1674306`) — микро-кисть до `0.01 см` (`0.1 мм`):**
+  - Минимальный `BrushRadiusCm` снижен с `0.2` до `0.01 см` в `IsrionMeshPaintDataTypes.h`, `IsrionMeshPaintEditorToolkit.cpp` (слайдер `0.01..15.0`, `SliderExponent(3.0f)`, `Delta(0.01f)`, `MaxFractionalDigits(2)`) и горячей клавише `[` + формат HUD `R=%.2f см`.
+  - В `IsrionMeshPaintEditorMode.cpp` уменьшен шаг интерполяции штриха (`0.15 → 0.005 см`, до `48` шагов) и сделан адаптивный отступ кольца-курсора (`RingOffset` до `0.012 см`).
+  - В `IsrionTextureCanvas.cpp` добавлена защита от субтексельных пропусков (`EffRadius = max(BrushRadiusCm, TexelWorldSize * 0.75)`) и масштабирование кольца `HealInpaint` для микро-радиусов.
+- **`v1.3.0` (коммит `8556f90`) — инструмент «Веснушки» (`EIsrionPaintTool::Freckles`):**
+  - Добавлены параметры `FreckleColor`, `FreckleDensity`, `FreckleSizeCm` и авто-панель «Настройки веснушек» с 3 пресетами (*Светлые / Тёплые / Тёмные*).
+  - В `IsrionTextureCanvas.cpp` реализовано органичное 3D-распыление овальных веснушек разного размера и теплоты с multiply-смешиванием поверх кожи (сохраняет светотень носа/щёк, поддерживает Симметрию X, Ctrl+Z и Ластик).
+- **`v1.4.0` (коммит `517cf06`) — инструмент «Румяна» (`EIsrionPaintTool::Blush`) + критический фикс Hair Cards:**
+  - Добавлены `BlushColor`, `BlushSoftness`, строка инструментов **«Веснушки» + «Румяна»** и авто-панель «Настройки румян» с 4 пресетами (*Персик / Розовый / Коралл / Ягода*); реализован воздушный косметический аэрограф с сохранением светотени и веснушек под ним.
+  - Диагностирована и устранена причина исчезновения волос на `SKM_Lucia_HairCards_Rigged_6E4E_E9EA`: `DiscoverMaterialSlots` ошибочно захватывал `T_MedievalHair_Alpha` как `BaseColorTex`, превью подменяло `BLEND_MASKED` на непрозрачный `M_IsrionPaintPreview`, а сохранение закрашивало альфа-маску в чёрный.
+  - Введён фильтр служебных текстур (`IsNonBaseColorUtilityName`), запрещена подмена не-Opaque материалов на `M_IsrionPaintPreview` и `M_IsrionHair_Master`, добавлен нативный **параметрический режим (`bParametricMode`)** — напрямую читает, анимирует через MID, сбрасывает и сохраняет `RootColor`, `TipColor`, `HairRoughness`, `HairScatter` на `UMaterialInstanceConstant` без касания альфа-маски; на обычных RGBA-текстурах при синтезе волос теперь сохраняется оригинальный альфа-канал.
+- **`v1.4.1` (коммит `81b8309`) — пресет «Угольно-чёрный (без синевы)»:**
+  - В `EIsrionHairPreset` добавлен первый пункт `ObsidianBlack` (`Root=(0.0045,0.0040,0.0036)`, `Mid=(0.0095,0.0082,0.0072)`, `Tip=(0.0165,0.0142,0.0122)`, `Roughness=0.30`, `Sheen=0.22`), а `RavenBlack` переименован в *«Вороное крыло (с синим отливом)»*.
+
+### Изменённые файлы
+- `IsrionMeshPaint.uplugin` — версия обновлена `1.2.1 → 1.4.1` (`Version: 8`).
+- `Source\IsrionMeshPaint\Public\IsrionMeshPaintDataTypes.h` — `ClampMin="0.01"`, `Freckles`, `Blush`, `ObsidianBlack` + настройки веснушек и румян.
+- `Source\IsrionMeshPaintEditor\Public\IsrionTextureCanvas.h` — `bIsParametricMaterial`, `HasTextureBuffers()`, `IsParametricMode()`, буферы параметров `Backup/Current Vector/Scalar`.
+- `Source\IsrionMeshPaintEditor\Private\IsrionTextureCanvas.cpp` — субтексельная защита микро-кисти, алгоритмы `Freckles` и `Blush`, фильтр альфа/служебных текстур, полный параметрический режим Hair Studio и сохранение RGBA-альфы.
+- `Source\IsrionMeshPaintEditor\Private\IsrionMeshPaintEditorMode.cpp` — шаг штриха для микро-кисти/веснушек/румян, цвета колец, подсказки, защита параметрического слота в `ApplyToolAtHit`.
+- `Source\IsrionMeshPaintEditor\Private\IsrionMeshPaintEditorToolkit.cpp` — экспоненциальный слайдер радиуса `0.01..15.0`, строка «Веснушки + Румяна», авто-панели их настроек и пункт «Угольно-чёрный (без синевы)» в списке пресетов волос.
+
+### Как проверить
+- `& "H:\Unreal Projects\UE_5.9\Engine\Build\BatchFiles\Build.bat" KingdomOfIsrionEditor Win64 Development -Project="C:\UE\KingdomOfIsrion\KingdomOfIsrion.uproject" -WaitMutex -FromMsBuild` — `Result: Succeeded` (проверено на `v1.4.1`).
+- Открыть `SKM_Lucia_Body_WithLegs_Rigged_F78E_B155` → режим Isrion Mesh Paint → проверить слайдер радиуса `0.01 см`, кисти **«Веснушки»** и **«Румяна»** с «Симметрия X».
+- Открыть `SKM_Lucia_HairCards_Rigged_6E4E_E9EA` → вкладка **«Волосы»** → волосы остаются с альфа-маской (не серые), пресет **«Угольно-чёрный (без синевы)»** + «Применить реализм волос» + «Сохранить» обновляет цвет без пропадания волос.
+
+### Решения и допущения
+- В параметрических шейдерах Hair Cards (без `BaseColor`-текстуры) цвет и глянец редактируются через `UMaterialInstanceConstant` + живой `MID`, а текстура альфа-маски не трогается — это безопаснее и не требует пересборки мастер-материала.
+- Для `Freckles` и `Blush` выбрано skin-preserving multiply/soft-blend смешивание, чтобы веснушки и румяна не перекрывали светотень кожи и друг друга.
+
+### Открытые вопросы и риски
+- Пресет `ObsidianBlack` в выпадающем списке UI ещё не кликался вручную после сборки `v1.4.1` (проверить при следующем запуске редактора).
+- Предупреждения `C4996` по `UMaterial::SetMaterialUsage` (устаревший не-virtual API в UE 5.9) остаются в `IsrionTextureCanvas.cpp` и потребуют обновления при переходе на будущую версию движка.
+
+### Ответ пользователю
+> Готово! `IsrionMeshPaint v1.4.1` собран под UE 5.9 (`Result: Succeeded`, 0 ошибок) и запушен в `D:\GitHub\IsrionMeshPaint` (`origin/main`, коммит `81b8309`). Можно запускать редактор UE 5.9: в списке пресетов вкладки «Волосы» первым пунктом появился «Угольно-чёрный (без синевы)», а волосы Люсии (`MI_Lucia_HairCards`), более полные щёчки, угольно-чёрные брови, чёрная подводка век и параметрический материал серых глаз (`MI_Lucia_Eyes_Brown`) уже сохранены и сразу откроются в проекте.
