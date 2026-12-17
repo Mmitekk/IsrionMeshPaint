@@ -586,6 +586,30 @@ void FIsrionTextureCanvas::DiscoverMaterialSlots(UObject* MeshAsset, TArray<FIsr
 			return Info;
 		}
 
+		auto IsNonBaseColorUtilityName = [](const FString& LowerName) -> bool
+		{
+			return LowerName.Contains(TEXT("alpha"))
+				|| LowerName.Contains(TEXT("opacity"))
+				|| LowerName.Contains(TEXT("mask"))
+				|| LowerName.Contains(TEXT("roottip"))
+				|| LowerName.Contains(TEXT("root_tip"))
+				|| LowerName.Contains(TEXT("_id"))
+				|| LowerName.EndsWith(TEXT("id"))
+				|| LowerName.Contains(TEXT("flow"))
+				|| LowerName.Contains(TEXT("depth"))
+				|| LowerName.Contains(TEXT("_ao"))
+				|| LowerName.Contains(TEXT("ambientocclusion"))
+				|| LowerName.Contains(TEXT("normal"))
+				|| LowerName.Contains(TEXT("bump"))
+				|| LowerName.Contains(TEXT("roughness"))
+				|| LowerName.Contains(TEXT("metallic"))
+				|| LowerName.Contains(TEXT("_rm"))
+				|| LowerName.Contains(TEXT("_orm"))
+				|| LowerName.Contains(TEXT("_arm"))
+				|| LowerName.Contains(TEXT("gradient"))
+				|| LowerName.Contains(TEXT("noise"));
+		};
+
 		// 1. Check MaterialInstance parameters first
 		if (const UMaterialInstance* MI = Cast<UMaterialInstance>(Mat))
 		{
@@ -594,7 +618,9 @@ void FIsrionTextureCanvas::DiscoverMaterialSlots(UObject* MeshAsset, TArray<FIsr
 				UTexture2D* T2D = Cast<UTexture2D>(TP.ParameterValue);
 				if (!T2D) { continue; }
 				const FString PName = TP.ParameterInfo.Name.ToString().ToLower();
-				if (PName.Contains(TEXT("basecolor")) || PName.Contains(TEXT("albedo")) || PName.Contains(TEXT("diffuse")) || PName.Contains(TEXT("color")))
+				const FString TName = T2D->GetName().ToLower();
+				if ((PName.Contains(TEXT("basecolor")) || PName.Contains(TEXT("albedo")) || PName.Contains(TEXT("diffuse")) || PName.Contains(TEXT("color")))
+					&& !IsNonBaseColorUtilityName(TName))
 				{
 					Info.BaseColorTex = T2D;
 					Info.BaseColorParamName = TP.ParameterInfo.Name;
@@ -658,11 +684,28 @@ void FIsrionTextureCanvas::DiscoverMaterialSlots(UObject* MeshAsset, TArray<FIsr
 			{
 				if (UTexture2D* T2D = Cast<UTexture2D>(UTex))
 				{
-					if (T2D != Info.NormalTex.Get() && T2D != Info.RMTex.Get())
+					const FString TName = T2D->GetName().ToLower();
+					if (T2D != Info.NormalTex.Get() && T2D != Info.RMTex.Get() && !IsNonBaseColorUtilityName(TName))
 					{
 						Info.BaseColorTex = T2D;
 						break;
 					}
+				}
+			}
+		}
+
+		// 2b. Detect parametric MaterialInstance (e.g. M_MedievalHair_Master with RootColor/TipColor/HairRoughness & AlphaMask)
+		if (!Info.HasEditableTextures())
+		{
+			if (UMaterialInstanceConstant* MIC = Cast<UMaterialInstanceConstant>(Mat))
+			{
+				TArray<FMaterialParameterInfo> VecInfos, ScInfos;
+				TArray<FGuid> VecGuids, ScGuids;
+				MIC->GetAllVectorParameterInfo(VecInfos, VecGuids);
+				MIC->GetAllScalarParameterInfo(ScInfos, ScGuids);
+				if (VecInfos.Num() > 0 || ScInfos.Num() > 0)
+				{
+					Info.bIsParametricMaterial = true;
 				}
 			}
 		}
@@ -736,6 +779,11 @@ void FIsrionTextureCanvas::Reset()
 	bStrokeActive = false;
 	bHasUncommittedChanges = false;
 	bShowHairMaskOverlay = false;
+	bParametricMode = false;
+	BackupVectorParams.Reset();
+	BackupScalarParams.Reset();
+	CurrentVectorParams.Reset();
+	CurrentScalarParams.Reset();
 }
 
 bool FIsrionTextureCanvas::ReadTextureToBuffer(UTexture2D* Tex, int32 TargetW, int32 TargetH, bool bExpectSRGB, TArray<FColor>& OutPixels)
@@ -824,7 +872,41 @@ bool FIsrionTextureCanvas::LoadSlot(UObject* MeshAsset, const FIsrionMaterialSlo
 	if (!RefTex) { RefTex = SlotInfo.NormalTex.Get(); }
 	if (!RefTex || !RefTex->Source.IsValid())
 	{
-		OutMessage = TEXT("В выбранном слоте материала не найдено редактируемых 2D-текстур.");
+		if (UMaterialInstanceConstant* MIC = Cast<UMaterialInstanceConstant>(SlotInfo.Material.Get()))
+		{
+			TArray<FMaterialParameterInfo> VecInfos, ScInfos;
+			TArray<FGuid> VecGuids, ScGuids;
+			MIC->GetAllVectorParameterInfo(VecInfos, VecGuids);
+			MIC->GetAllScalarParameterInfo(ScInfos, ScGuids);
+			for (const FMaterialParameterInfo& VI : VecInfos)
+			{
+				FLinearColor Val = FLinearColor::Black;
+				if (MIC->GetVectorParameterValue(FHashedMaterialParameterInfo(VI.Name), Val))
+				{
+					BackupVectorParams.Add(VI.Name, Val);
+					CurrentVectorParams.Add(VI.Name, Val);
+				}
+			}
+			for (const FMaterialParameterInfo& SI : ScInfos)
+			{
+				float Val = 0.0f;
+				if (MIC->GetScalarParameterValue(FHashedMaterialParameterInfo(SI.Name), Val))
+				{
+					BackupScalarParams.Add(SI.Name, Val);
+					CurrentScalarParams.Add(SI.Name, Val);
+				}
+			}
+			if (CurrentVectorParams.Num() > 0 || CurrentScalarParams.Num() > 0)
+			{
+				bParametricMode = true;
+				bHasUncommittedChanges = false;
+				OutMessage = FString::Printf(
+					TEXT("Слот [%s]: параметрический шейдер волос (%d цв., %d скал. параметров — альфа-маска защищена). Меняйте цвет и блеск во вкладке «Волосы»."),
+					*SlotInfo.SlotName.ToString(), CurrentVectorParams.Num(), CurrentScalarParams.Num());
+				return true;
+			}
+		}
+		OutMessage = TEXT("В выбранном слоте материала не найдено редактируемых 2D-текстур или параметров.");
 		return false;
 	}
 
@@ -1365,7 +1447,43 @@ void FIsrionTextureCanvas::BindLiveNormalOnActiveMIDs()
 void FIsrionTextureCanvas::AttachLivePreviewToComponent(UMeshComponent* PreviewComp, const TArray<FIsrionMaterialSlotTextures>& AllSlots)
 {
 	DetachLivePreviewFromComponent(AttachedPreviewComp.Get());
-	if (!PreviewComp || !IsLoaded() || !LiveBaseColorTex.IsValid())
+	if (!PreviewComp || !IsLoaded())
+	{
+		return;
+	}
+
+	if (bParametricMode)
+	{
+		UMaterialInterface* OrigMat = CurrentSlot.Material.Get();
+		if (!OrigMat)
+		{
+			return;
+		}
+		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(OrigMat, GetTransientPackage());
+		if (!MID)
+		{
+			return;
+		}
+		for (const TPair<FName, FLinearColor>& Pair : CurrentVectorParams)
+		{
+			MID->SetVectorParameterValue(Pair.Key, Pair.Value);
+		}
+		for (const TPair<FName, float>& Pair : CurrentScalarParams)
+		{
+			MID->SetScalarParameterValue(Pair.Key, Pair.Value);
+		}
+		SharedBaseColorSlots.Reset();
+		SharedBaseColorSlots.Add(CurrentSlot.SlotIndex);
+		LivePreviewMIDs.Add(TStrongObjectPtr<UMaterialInstanceDynamic>(MID));
+		AttachedSlotIndices.Add(CurrentSlot.SlotIndex);
+		AttachedNormalParamNames.Add(NAME_None);
+		PreviewComp->SetMaterial(CurrentSlot.SlotIndex, MID);
+		AttachedPreviewComp = PreviewComp;
+		PreviewComp->MarkRenderStateDirty();
+		return;
+	}
+
+	if (!LiveBaseColorTex.IsValid())
 	{
 		return;
 	}
@@ -1402,6 +1520,11 @@ void FIsrionTextureCanvas::AttachLivePreviewToComponent(UMeshComponent* PreviewC
 		}
 		else
 		{
+			// Never replace a Masked/Translucent shader (e.g. Hair Cards / Eyelashes) with the opaque preview master!
+			if (Slot.Material.IsValid() && Slot.Material->GetBlendMode() != BLEND_Opaque)
+			{
+				continue;
+			}
 			BaseMatForMID = GetOrCreatePreviewMasterMaterial();
 		}
 
@@ -1499,7 +1622,7 @@ void FIsrionTextureCanvas::ExpandDirtyRect(FIntRect& Rect, int32 X, int32 Y) con
 
 void FIsrionTextureCanvas::PushDirtyRectToGPU(const FIntRect& RawRect)
 {
-	if (!IsLoaded() || RawRect.Width() <= 0 || RawRect.Height() <= 0)
+	if (!HasTextureBuffers() || RawRect.Width() <= 0 || RawRect.Height() <= 0)
 	{
 		return;
 	}
@@ -1577,7 +1700,7 @@ void FIsrionTextureCanvas::PushDirtyRectToGPU(const FIntRect& RawRect)
 
 void FIsrionTextureCanvas::PushFullBuffersToGPU()
 {
-	if (!IsLoaded())
+	if (!HasTextureBuffers())
 	{
 		return;
 	}
@@ -1594,6 +1717,34 @@ bool FIsrionTextureCanvas::CommitBuffersToSourceTextures(bool bSavePackages, FSt
 	{
 		OutMessage = TEXT("Нет загруженного холста.");
 		return false;
+	}
+
+	if (bParametricMode)
+	{
+		UMaterialInstanceConstant* MIC = Cast<UMaterialInstanceConstant>(CurrentSlot.Material.Get());
+		if (!MIC)
+		{
+			OutMessage = TEXT("Материал слота недоступен для сохранения.");
+			return false;
+		}
+		MIC->Modify();
+		for (const TPair<FName, FLinearColor>& Pair : CurrentVectorParams)
+		{
+			MIC->SetVectorParameterValueEditorOnly(FMaterialParameterInfo(Pair.Key), Pair.Value);
+		}
+		for (const TPair<FName, float>& Pair : CurrentScalarParams)
+		{
+			MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(Pair.Key), Pair.Value);
+		}
+		MIC->PostEditChange();
+		MIC->MarkPackageDirty();
+		if (bSavePackages)
+		{
+			IsrionCanvasHelpers::SavePackageToDisk(MIC->GetOutermost(), MIC);
+		}
+		bHasUncommittedChanges = false;
+		OutMessage = FString::Printf(TEXT("Параметры материала [%s] сохранены (альфа-маска не затронута)."), *MIC->GetName());
+		return true;
 	}
 
 	int32 Updated = 0;
@@ -1619,7 +1770,7 @@ bool FIsrionTextureCanvas::CommitBuffersToSourceTextures(bool bSavePackages, FSt
 
 void FIsrionTextureCanvas::BeginStroke()
 {
-	if (!IsLoaded() || bStrokeActive)
+	if (!HasTextureBuffers() || bStrokeActive)
 	{
 		return;
 	}
@@ -1698,7 +1849,7 @@ void FIsrionTextureCanvas::EndStroke()
 
 bool FIsrionTextureCanvas::Undo()
 {
-	if (UndoStack.Num() == 0 || !IsLoaded())
+	if (UndoStack.Num() == 0 || !HasTextureBuffers())
 	{
 		return false;
 	}
@@ -1727,7 +1878,7 @@ bool FIsrionTextureCanvas::Undo()
 
 bool FIsrionTextureCanvas::Redo()
 {
-	if (RedoStack.Num() == 0 || !IsLoaded())
+	if (RedoStack.Num() == 0 || !HasTextureBuffers())
 	{
 		return false;
 	}
@@ -1766,7 +1917,7 @@ bool FIsrionTextureCanvas::SampleSurfaceAtHit(
 	float& OutMetallic,
 	float& OutAO) const
 {
-	if (!IsLoaded())
+	if (!HasTextureBuffers())
 	{
 		return false;
 	}
@@ -1793,7 +1944,7 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 	const FVector& CloneOffset3D,
 	bool bEraseMask)
 {
-	if (!IsLoaded())
+	if (!HasTextureBuffers())
 	{
 		return false;
 	}
@@ -2415,6 +2566,29 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 						const float FinalAlpha = FMath::Clamp(BestSpotAlpha * Settings.BrushStrength * 0.85f, 0.0f, 0.92f);
 						BaseColorPixels[PixelIdx] = FMath::Lerp(Cur, TargetCol, FinalAlpha).ToFColor(true);
 					}
+					else if (Settings.ActiveTool == EIsrionPaintTool::Blush)
+					{
+						// Ultra-soft cosmetic airbrush bloom: gently warms & rosies cheeks/nose while preserving skin shading & freckles
+						const float SoftExp = FMath::Lerp(1.25f, 2.85f, FMath::Clamp(Settings.BlushSoftness, 0.20f, 1.0f));
+						const float AirbrushMask = FMath::Pow(FMath::Clamp(1.0f - DistNorm, 0.0f, 1.0f), SoftExp);
+						const float BlushAlpha = FMath::Clamp(AirbrushMask * Settings.BrushStrength * 0.16f, 0.0f, 0.32f);
+						if (BlushAlpha <= 0.001f)
+						{
+							continue;
+						}
+						const FLinearColor Cur(BaseColorPixels[PixelIdx]);
+						const FLinearColor BC = Settings.BlushColor;
+						// Soft skin-preserving rosy multiply/overlay tint (keeps dark freckles & highlights intact)
+						const FLinearColor RosyMul(
+							FMath::Clamp(Cur.R * FMath::Lerp(0.88f, 1.06f, BC.R) + BC.R * 0.06f, 0.0f, 1.0f),
+							FMath::Clamp(Cur.G * FMath::Lerp(0.55f, 0.92f, BC.G), 0.0f, 1.0f),
+							FMath::Clamp(Cur.B * FMath::Lerp(0.52f, 0.90f, BC.B), 0.0f, 1.0f),
+							1.0f);
+						const FLinearColor TargetCol = FMath::Lerp(RosyMul, BC, 0.18f);
+						FColor OutC = FMath::Lerp(Cur, TargetCol, BlushAlpha).ToFColor(true);
+						OutC.A = BaseColorPixels[PixelIdx].A;
+						BaseColorPixels[PixelIdx] = OutC;
+					}
 					else if (Settings.ActiveTool == EIsrionPaintTool::HairStrandBrush)
 					{
 						BindLiveNormalOnActiveMIDs();
@@ -2564,7 +2738,7 @@ static void RasterizeTriangleFlatFill(
 
 bool FIsrionTextureCanvas::FillUVIsland(const FIsrionPaintMeshCache& MeshCache, int32 HitTriIndex, const FIsrionMeshPaintBrushSettings& Settings)
 {
-	if (!IsLoaded() || !MeshCache.GetTriangles().IsValidIndex(HitTriIndex))
+	if (!HasTextureBuffers() || !MeshCache.GetTriangles().IsValidIndex(HitTriIndex))
 	{
 		return false;
 	}
@@ -2590,7 +2764,7 @@ bool FIsrionTextureCanvas::FillUVIsland(const FIsrionPaintMeshCache& MeshCache, 
 
 bool FIsrionTextureCanvas::FillColorWand(const FIsrionPaintMeshCache& MeshCache, const FVector2D& HitUV, int32 HitTriIndex, const FIsrionMeshPaintBrushSettings& Settings)
 {
-	if (!IsLoaded())
+	if (!HasTextureBuffers())
 	{
 		return false;
 	}
@@ -2711,7 +2885,7 @@ bool FIsrionTextureCanvas::FillColorWand(const FIsrionPaintMeshCache& MeshCache,
 
 bool FIsrionTextureCanvas::FillMaterialSlot(const FIsrionPaintMeshCache& MeshCache, const FIsrionMeshPaintBrushSettings& Settings)
 {
-	if (!IsLoaded())
+	if (!HasTextureBuffers())
 	{
 		return false;
 	}
@@ -2738,7 +2912,7 @@ bool FIsrionTextureCanvas::FillMaterialSlot(const FIsrionPaintMeshCache& MeshCac
 
 int32 FIsrionTextureCanvas::AutoDetectHairMaskByColor(const FIsrionPaintMeshCache& MeshCache, const FVector2D& SeedUV, float ColorTolerance)
 {
-	if (!IsLoaded())
+	if (!HasTextureBuffers())
 	{
 		return 0;
 	}
@@ -2814,8 +2988,111 @@ bool FIsrionTextureCanvas::ApplyHairStudioEffect(const FIsrionPaintMeshCache& Me
 {
 	if (!IsLoaded())
 	{
-		OutMessage = TEXT("Текстуры слота не загружены.");
+		OutMessage = TEXT("Текстуры или параметры слота не загружены.");
 		return false;
+	}
+
+	if (bParametricMode)
+	{
+		auto GradeHairColor = [&](FLinearColor Col) -> FLinearColor
+		{
+			if (FMath::Abs(Settings.HueShiftDeg) > 0.1f || FMath::Abs(Settings.SaturationScale - 1.0f) > 0.01f || FMath::Abs(Settings.BrightnessOffset) > 0.005f)
+			{
+				FLinearColor HSV = Col.LinearRGBToHSV();
+				HSV.R = FMath::Fmod(HSV.R + Settings.HueShiftDeg + 360.0f, 360.0f);
+				HSV.G = FMath::Clamp(HSV.G * Settings.SaturationScale, 0.0f, 1.0f);
+				HSV.B = FMath::Clamp(HSV.B + Settings.BrightnessOffset, 0.0f, 1.5f);
+				Col = HSV.HSVToLinearRGB();
+			}
+			Col.A = 1.0f;
+			return Col;
+		};
+
+		const FLinearColor RootCol = GradeHairColor(Settings.RootColor);
+		const FLinearColor MidCol  = GradeHairColor(Settings.MidColor);
+		const FLinearColor TipCol  = GradeHairColor(Settings.TipColor);
+
+		bool bHasMidParam = false;
+		for (const TPair<FName, FLinearColor>& Pair : CurrentVectorParams)
+		{
+			const FString P = Pair.Key.ToString().ToLower();
+			if (P.Contains(TEXT("mid")) || P.Contains(TEXT("base")) || P.Contains(TEXT("haircolor")))
+			{
+				bHasMidParam = true;
+				break;
+			}
+		}
+
+		int32 VecUpdated = 0;
+		for (TPair<FName, FLinearColor>& Pair : CurrentVectorParams)
+		{
+			const FString P = Pair.Key.ToString().ToLower();
+			if (P.Contains(TEXT("root")))
+			{
+				Pair.Value = RootCol;
+				++VecUpdated;
+			}
+			else if (P.Contains(TEXT("tip")))
+			{
+				Pair.Value = bHasMidParam ? TipCol : FMath::Lerp(TipCol, MidCol, 0.35f);
+				++VecUpdated;
+			}
+			else if (P.Contains(TEXT("mid")) || P.Contains(TEXT("base")) || P.Contains(TEXT("hair")) || P.Contains(TEXT("color")) || P.Contains(TEXT("albedo")) || P.Contains(TEXT("tint")))
+			{
+				Pair.Value = MidCol;
+				++VecUpdated;
+			}
+		}
+
+		int32 ScUpdated = 0;
+		for (TPair<FName, float>& Pair : CurrentScalarParams)
+		{
+			const FString P = Pair.Key.ToString().ToLower();
+			if (P.Contains(TEXT("rough")))
+			{
+				Pair.Value = FMath::Clamp(Settings.HairBaseRoughness, 0.08f, 0.95f);
+				++ScUpdated;
+			}
+			else if (P.Contains(TEXT("scatter")) || P.Contains(TEXT("sheen")) || P.Contains(TEXT("spec")))
+			{
+				Pair.Value = FMath::Clamp(Settings.HairSpecularSheen * 0.55f, 0.04f, 0.85f);
+				++ScUpdated;
+			}
+		}
+
+		for (const TStrongObjectPtr<UMaterialInstanceDynamic>& MIDPtr : LivePreviewMIDs)
+		{
+			if (UMaterialInstanceDynamic* MID = MIDPtr.Get())
+			{
+				for (const TPair<FName, FLinearColor>& Pair : CurrentVectorParams)
+				{
+					MID->SetVectorParameterValue(Pair.Key, Pair.Value);
+				}
+				for (const TPair<FName, float>& Pair : CurrentScalarParams)
+				{
+					MID->SetScalarParameterValue(Pair.Key, Pair.Value);
+				}
+			}
+		}
+		if (UMaterialInstanceConstant* MIC = Cast<UMaterialInstanceConstant>(CurrentSlot.Material.Get()))
+		{
+			MIC->Modify();
+			for (const TPair<FName, FLinearColor>& Pair : CurrentVectorParams)
+			{
+				MIC->SetVectorParameterValueEditorOnly(FMaterialParameterInfo(Pair.Key), Pair.Value);
+			}
+			for (const TPair<FName, float>& Pair : CurrentScalarParams)
+			{
+				MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(Pair.Key), Pair.Value);
+			}
+			MIC->PostEditChange();
+			MIC->MarkPackageDirty();
+		}
+		bHasUncommittedChanges = true;
+		OutMessage = FString::Printf(
+			TEXT("Параметрический шейдер волос обновлён (%d цв., %d скал. параметров; альфа-маска сохранена). Нажмите «Сохранить (Ctrl+S)»."),
+			VecUpdated, ScUpdated);
+		return (VecUpdated + ScUpdated) > 0;
 	}
 
 	const int32 Total = Width * Height;
@@ -2973,7 +3250,9 @@ bool FIsrionTextureCanvas::ApplyHairStudioEffect(const FIsrionPaintMeshCache& Me
 				FMath::Max(0.0f, HairCol.G * ShadingFactor * FiberBoost + SheenContribution * 0.96f),
 				FMath::Max(0.0f, HairCol.B * ShadingFactor * FiberBoost * (1.0f - VarShift * 0.5f) + SheenContribution * 0.90f),
 				1.0f);
-			BaseColorPixels[Idx] = FinalBC.ToFColor(true);
+			FColor OutHairColor = FinalBC.ToFColor(true);
+			OutHairColor.A = BackupBaseColor[Idx].A; // Never clobber RGBA alpha mask on textured hair cards!
+			BaseColorPixels[Idx] = OutHairColor;
 
 			// Update Roughness (glossy hair instead of matte clay!) & remove accidental metallic
 			const float Rough = FMath::Clamp(
@@ -3019,7 +3298,43 @@ bool FIsrionTextureCanvas::ApplyHairStudioEffect(const FIsrionPaintMeshCache& Me
 
 bool FIsrionTextureCanvas::ResetHairToBackup(FString& OutMessage)
 {
-	if (!IsLoaded() || BackupBaseColor.Num() != BaseColorPixels.Num())
+	if (bParametricMode)
+	{
+		CurrentVectorParams = BackupVectorParams;
+		CurrentScalarParams = BackupScalarParams;
+		for (const TStrongObjectPtr<UMaterialInstanceDynamic>& MIDPtr : LivePreviewMIDs)
+		{
+			if (UMaterialInstanceDynamic* MID = MIDPtr.Get())
+			{
+				for (const TPair<FName, FLinearColor>& Pair : CurrentVectorParams)
+				{
+					MID->SetVectorParameterValue(Pair.Key, Pair.Value);
+				}
+				for (const TPair<FName, float>& Pair : CurrentScalarParams)
+				{
+					MID->SetScalarParameterValue(Pair.Key, Pair.Value);
+				}
+			}
+		}
+		if (UMaterialInstanceConstant* MIC = Cast<UMaterialInstanceConstant>(CurrentSlot.Material.Get()))
+		{
+			MIC->Modify();
+			for (const TPair<FName, FLinearColor>& Pair : CurrentVectorParams)
+			{
+				MIC->SetVectorParameterValueEditorOnly(FMaterialParameterInfo(Pair.Key), Pair.Value);
+			}
+			for (const TPair<FName, float>& Pair : CurrentScalarParams)
+			{
+				MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(Pair.Key), Pair.Value);
+			}
+			MIC->PostEditChange();
+			MIC->MarkPackageDirty();
+		}
+		bHasUncommittedChanges = true;
+		OutMessage = TEXT("Параметры шейдера волос сброшены к состоянию загрузки.");
+		return true;
+	}
+	if (!HasTextureBuffers() || BackupBaseColor.Num() != BaseColorPixels.Num())
 	{
 		OutMessage = TEXT("Нет бэкапа в текущей сессии.");
 		return false;
@@ -3039,6 +3354,11 @@ UMaterialInterface* FIsrionTextureCanvas::UpgradeToRealisticHairMaterial(UObject
 	if (!MeshAsset || !IsLoaded())
 	{
 		OutMessage = TEXT("Не задан меш или текстуры не загружены.");
+		return nullptr;
+	}
+	if (bParametricMode || (CurrentSlot.Material.IsValid() && CurrentSlot.Material->GetBlendMode() != BLEND_Opaque))
+	{
+		OutMessage = TEXT("Слот уже использует масочный/прозрачный шейдер волос — замена на M_IsrionHair_Master отключена, чтобы сохранить альфа-маску. Используйте кнопку «Применить реализм волос»!");
 		return nullptr;
 	}
 
@@ -3208,7 +3528,7 @@ UMaterialInterface* FIsrionTextureCanvas::UpgradeToRealisticHairMaterial(UObject
 
 bool FIsrionTextureCanvas::SaveDebugPreviewPNG(const FString& FilePath, int32 ChannelIndex) const
 {
-	if (!IsLoaded())
+	if (!HasTextureBuffers())
 	{
 		return false;
 	}

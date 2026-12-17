@@ -451,11 +451,9 @@ TSharedRef<SWidget> FIsrionMeshPaintEditorToolkit::BuildMeshPaintTab()
 	ToolGrid->AddSlot(2, 1) [ MakeToolBtn(EIsrionPaintTool::EraseToBackup,    LOCTEXT("TErase", "Ластик"),       LOCTEXT("TEraseTip", "Возвращает область к исходному бэкапу.")) ];
 	ToolGrid->AddSlot(0, 2) [ MakeToolBtn(EIsrionPaintTool::FillUVIsland,     LOCTEXT("TFillUV","Залить UV"),    LOCTEXT("TFillUVTip","Кликните по сегменту сетки, чтобы залить его UV-остров.")) ];
 	ToolGrid->AddSlot(1, 2) [ MakeToolBtn(EIsrionPaintTool::FillColorWand,    LOCTEXT("TFillCW","По цвету"),     LOCTEXT("TFillCWTip","Кликните по цвету на сетке — зальёт связную область схожего оттенка.")) ];
-	ToolGrid->AddSlot(2, 2) [ MakeToolBtn(EIsrionPaintTool::Freckles,         LOCTEXT("TFreck", "Веснушки"),     LOCTEXT("TFreckTip", "Натуральная кисть веснушек: органично рассыпает точки разного размера и теплоты по носу и щекам.")) ];
-
-	return SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f) [ ToolGrid ]
-		+ SVerticalBox::Slot().AutoHeight().Padding(2.0f, 2.0f)
+	ToolGrid->AddSlot(2, 2)
+	[
+		SNew(SBorder).Padding(2.0f).BorderImage(FAppStyle::GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0.25f, 0.25f, 0.25f, 0.7f))
 		[
 			SNew(SButton)
 			.HAlign(HAlign_Center)
@@ -472,9 +470,25 @@ TSharedRef<SWidget> FIsrionMeshPaintEditorToolkit::BuildMeshPaintTab()
 			[
 				SNew(STextBlock)
 				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
-				.Text(LOCTEXT("TFillSl", "Залить весь активный слот"))
+				.Text(LOCTEXT("TFillSl", "Весь слот!"))
 			]
 		]
+	];
+
+	// Dedicated 2-button Face / Skin Detail row: Веснушки + Румяна
+	TSharedRef<SHorizontalBox> MakeupRow = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f, 0.0f)
+		[
+			MakeToolBtn(EIsrionPaintTool::Freckles, LOCTEXT("TFreck", "Веснушки"), LOCTEXT("TFreckTip", "Натуральная кисть веснушек: органично рассыпает точки разного размера и теплоты по носу и щекам."))
+		]
+		+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f, 0.0f)
+		[
+			MakeToolBtn(EIsrionPaintTool::Blush, LOCTEXT("TBlush", "Румяна"), LOCTEXT("TBlushTip", "Косметическая аэрограф-кисть для мягкого естественного румянца на щеках и носу."))
+		];
+
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f) [ ToolGrid ]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f) [ MakeupRow ]
 
 		// Active tool quick hint
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 2.0f)
@@ -653,6 +667,98 @@ TSharedRef<SWidget> FIsrionMeshPaintEditorToolkit::BuildMeshPaintTab()
 						.Value_Lambda([this]() { UIsrionMeshPaintEditorMode* M = GetPaintMode(); return M ? M->BrushSettings.FreckleSizeCm : 0.085f; })
 						.OnValueChanged_Lambda([this](float V) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.FreckleSizeCm = FMath::Clamp(V, 0.02f, 0.35f); } })
 						.OnValueCommitted_Lambda([this](float V, ETextCommit::Type) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.FreckleSizeCm = FMath::Clamp(V, 0.02f, 0.35f); } })
+					]
+				]
+			]
+		]
+
+		// Dedicated Blush Panel (auto-shown when Blush tool is active)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush("ToolPanel.GroupBorder"))
+			.Padding(6.0f)
+			.Visibility_Lambda([this]()
+			{
+				UIsrionMeshPaintEditorMode* M = GetPaintMode();
+				return (M && M->BrushSettings.ActiveTool == EIsrionPaintTool::Blush) ? EVisibility::Visible : EVisibility::Collapsed;
+			})
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+				[
+					SNew(STextBlock)
+					.Text(LOCTEXT("BlushHdr", "Настройки румян"))
+					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+					.ColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.56f, 0.66f)))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+				[
+					MakeColorPickerButton(
+						[this]() { UIsrionMeshPaintEditorMode* M = GetPaintMode(); return M ? M->BrushSettings.BlushColor : FLinearColor(0.84f, 0.34f, 0.26f, 1.0f); },
+						[this](const FLinearColor& C) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BlushColor = C; } },
+						LOCTEXT("BlushColLbl", "Цвет румян"),
+						LOCTEXT("BlushColTip", "Косметический оттенок румян — мягко ложится поверх кожи и не закрашивает веснушки.")
+					)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 2.0f, 0.0f)
+					[
+						SNew(SButton).HAlign(HAlign_Center)
+						.ToolTipText(LOCTEXT("BlushPre1Tip", "Тёплый натуральный персиково-розовый румянец."))
+						.OnClicked_Lambda([this]() -> FReply
+						{
+							if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BlushColor = FLinearColor(0.84f, 0.34f, 0.26f, 1.0f); }
+							return FReply::Handled();
+						})
+						[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 8)).Text(LOCTEXT("BlushPre1", "Персик")) ]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f, 0.0f)
+					[
+						SNew(SButton).HAlign(HAlign_Center)
+						.ToolTipText(LOCTEXT("BlushPre2Tip", "Нежный свежий розовый румянец."))
+						.OnClicked_Lambda([this]() -> FReply
+						{
+							if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BlushColor = FLinearColor(0.80f, 0.24f, 0.34f, 1.0f); }
+							return FReply::Handled();
+						})
+						[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 8)).Text(LOCTEXT("BlushPre2", "Розовый")) ]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f, 0.0f)
+					[
+						SNew(SButton).HAlign(HAlign_Center)
+						.ToolTipText(LOCTEXT("BlushPre3Tip", "Тёплый солнечный коралловый румянец."))
+						.OnClicked_Lambda([this]() -> FReply
+						{
+							if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BlushColor = FLinearColor(0.88f, 0.28f, 0.22f, 1.0f); }
+							return FReply::Handled();
+						})
+						[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 8)).Text(LOCTEXT("BlushPre3", "Коралл")) ]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f, 0.0f, 0.0f, 0.0f)
+					[
+						SNew(SButton).HAlign(HAlign_Center)
+						.ToolTipText(LOCTEXT("BlushPre4Tip", "Глубокий морозный ягодный румянец."))
+						.OnClicked_Lambda([this]() -> FReply
+						{
+							if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BlushColor = FLinearColor(0.58f, 0.14f, 0.24f, 1.0f); }
+							return FReply::Handled();
+						})
+						[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 8)).Text(LOCTEXT("BlushPre4", "Ягода")) ]
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(0.55f).VAlign(VAlign_Center) [ SNew(STextBlock).Text(LOCTEXT("BlushSoftLbl", "Мягкость растушёвки")) ]
+					+ SHorizontalBox::Slot().FillWidth(0.45f)
+					[
+						SNew(SNumericEntryBox<float>).MinValue(0.20f).MaxValue(1.0f).MinSliderValue(0.20f).MaxSliderValue(1.0f).Delta(0.05f).MaxFractionalDigits(2).AllowSpin(true)
+						.Value_Lambda([this]() { UIsrionMeshPaintEditorMode* M = GetPaintMode(); return M ? M->BrushSettings.BlushSoftness : 0.78f; })
+						.OnValueChanged_Lambda([this](float V) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BlushSoftness = FMath::Clamp(V, 0.20f, 1.0f); } })
+						.OnValueCommitted_Lambda([this](float V, ETextCommit::Type) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BlushSoftness = FMath::Clamp(V, 0.20f, 1.0f); } })
 					]
 				]
 			]

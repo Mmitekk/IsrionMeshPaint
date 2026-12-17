@@ -89,10 +89,16 @@ struct FIsrionMaterialSlotTextures
 	FName RoughnessParamName = NAME_None;
 	FName MetallicParamName = NAME_None;
 	FName NormalParamName = NAME_None;
+	bool bIsParametricMaterial = false;
 
 	bool HasEditableTextures() const
 	{
 		return BaseColorTex.IsValid() || RMTex.IsValid() || RoughnessTex.IsValid() || NormalTex.IsValid();
+	}
+
+	bool IsEditable() const
+	{
+		return HasEditableTextures() || bIsParametricMaterial;
 	}
 };
 
@@ -126,7 +132,9 @@ public:
 	bool LoadSlot(UObject* MeshAsset, const FIsrionMaterialSlotTextures& SlotInfo, FString& OutMessage);
 	void Reset();
 
-	bool IsLoaded() const { return Width > 0 && Height > 0; }
+	bool IsLoaded() const { return HasTextureBuffers() || bParametricMode; }
+	bool HasTextureBuffers() const { return Width > 0 && Height > 0 && BaseColorPixels.Num() == Width * Height; }
+	bool IsParametricMode() const { return bParametricMode; }
 	int32 GetWidth() const { return Width; }
 	int32 GetHeight() const { return Height; }
 	const FIsrionMaterialSlotTextures& GetSlotInfo() const { return CurrentSlot; }
@@ -248,6 +256,13 @@ private:
 	bool bLiveNormalBound = false;
 	bool bHasUncommittedChanges = false;
 	bool bShowHairMaskOverlay = false;
+
+	// Parametric Hair-Card MaterialInstance mode (e.g. M_MedievalHair_Master with RootColor/TipColor/HairRoughness & protected AlphaMask)
+	bool bParametricMode = false;
+	TMap<FName, FLinearColor> BackupVectorParams;
+	TMap<FName, float> BackupScalarParams;
+	TMap<FName, FLinearColor> CurrentVectorParams;
+	TMap<FName, float> CurrentScalarParams;
 
 	// Stroke / Undo tracking
 	bool bStrokeActive = false;

@@ -27,6 +27,7 @@ enum class EIsrionPaintTool : uint8
 	FillMaterialSlot UMETA(DisplayName = "Залить весь слот", ToolTip = "Заливает все треугольники активного слота материала."),
 	EraseToBackup UMETA(DisplayName = "Ластик к оригиналу", ToolTip = "Возвращает область под кистью к состоянию из резервной копии (бэкапа)."),
 	Freckles UMETA(DisplayName = "Веснушки", ToolTip = "Натурально рассыпает органичные веснушки по лицу (носу, щекам) с разным размером и мягким наложением на тон кожи."),
+	Blush UMETA(DisplayName = "Румяна", ToolTip = "Мягкая косметическая аэрограф-кисть для румян: деликатно тонирует щёки и нос, сохраняя светотень и веснушки под кожей."),
 	HairStrandBrush UMETA(DisplayName = "Кисть прядей волос", ToolTip = "Рисует направленные волоски по движению мыши одновременно в BaseColor, Normal и Roughness."),
 	HairMaskBrush UMETA(DisplayName = "Кисть маски волос", ToolTip = "Помечает область волос на общем атласе тела (ЛКМ — добавить, Shift+ЛКМ — стереть)."),
 	HairAutoMask UMETA(DisplayName = "Авто-маска волос", ToolTip = "Клик по волосам автоматически выделяет связную область волос по цвету.")
@@ -108,6 +109,12 @@ struct ISRIONMESHPAINT_API FIsrionMeshPaintBrushSettings
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Freckles", meta = (DisplayName = "Размер веснушек (см)", ToolTip = "Средний радиус одной веснушки в см (0.06..0.11 см — натуральные веснушки на лице).", ClampMin = "0.02", ClampMax = "0.35"))
 	float FreckleSizeCm = 0.085f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Blush", meta = (DisplayName = "Цвет румян", ToolTip = "Мягкий косметический оттенок румян (персиковый, розовый, коралловый, ягодный)."))
+	FLinearColor BlushColor = FLinearColor(0.84f, 0.34f, 0.26f, 1.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Blush", meta = (DisplayName = "Мягкость растушёвки", ToolTip = "Плавность перехода румян в кожу (0.2 = концентрированно, 1.0 = максимально воздушный аэрограф).", ClampMin = "0.20", ClampMax = "1.0"))
+	float BlushSoftness = 0.78f;
 };
 
 /** Настройки студии реализма волос для вкладки «Волосы». */

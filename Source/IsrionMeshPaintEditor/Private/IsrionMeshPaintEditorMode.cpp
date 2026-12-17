@@ -392,6 +392,7 @@ FString UIsrionMeshPaintEditorMode::GetActiveToolHint() const
 	case EIsrionPaintTool::Eyedropper:       return TEXT("Пипетка: кликните ЛКМ по модели (или Shift+ЛКМ в любом инструменте).");
 	case EIsrionPaintTool::EraseToBackup:    return TEXT("Ластик: ведите ЛКМ, чтобы вернуть область к исходной текстуре.");
 	case EIsrionPaintTool::Freckles:         return TEXT("Веснушки: кликайте или мягко ведите ЛКМ по носу и щекам (для обеих щёк сразу включите «Симметрия X»).");
+	case EIsrionPaintTool::Blush:            return TEXT("Румяна: мягко водите ЛКМ по яблочкам щёк и носу — воздушный аэрограф сохраняет кожу и веснушки (включите «Симметрия X»).");
 	case EIsrionPaintTool::FillUVIsland:     return TEXT("Залить UV: кликните ЛКМ по сегменту сетки (UV-острову).");
 	case EIsrionPaintTool::FillColorWand:    return TEXT("По цвету: кликните ЛКМ по участку — зальёт схожий цвет в пределах допуска.");
 	case EIsrionPaintTool::FillMaterialSlot: return TEXT("Весь слот: кликните по мешу или нажмите кнопку «Весь слот».");
@@ -549,7 +550,7 @@ void UIsrionMeshPaintEditorMode::HandlePrimaryPress(
 		// Skip slot reload if HitSlot already shares the active BaseColor atlas (e.g. Lucia Body Slot 0 + DressCloth Slot 3!)
 		if (HitSlot != ActiveSlotIndex && !Canvas.SharesBaseColorWithSlot(HitSlot) && DiscoveredSlots.IsValidIndex(HitSlot))
 		{
-			if (DiscoveredSlots[HitSlot].HasEditableTextures())
+			if (DiscoveredSlots[HitSlot].IsEditable())
 			{
 				SelectMaterialSlot(HitSlot);
 			}
@@ -564,6 +565,12 @@ void UIsrionMeshPaintEditorMode::HandlePrimaryPress(
 	if (!Canvas.IsLoaded())
 	{
 		StatusMessage = TEXT("В активном слоте нет редактируемых текстур. Переключите «Слот» вверху панели.");
+		return;
+	}
+
+	if (Canvas.IsParametricMode())
+	{
+		StatusMessage = TEXT("Этот слот — параметрический шейдер (без BaseColor-текстуры, альфа-маска защищена). Настройте цвет и блеск во вкладке «Волосы» → «Применить реализм волос»!");
 		return;
 	}
 
@@ -688,8 +695,11 @@ void UIsrionMeshPaintEditorMode::PaintStrokeTo(const FVector& TargetLocalPos, co
 		LastStrokeLocalPos = TargetLocalPos;
 		return;
 	}
-	const float StepSize = FMath::Max(0.005f, BrushSettings.BrushRadiusCm * 0.30f);
-	const int32 Steps = FMath::Clamp(FMath::CeilToInt(Dist / StepSize), 1, 48);
+	const float StepSize = (BrushSettings.ActiveTool == EIsrionPaintTool::Blush)
+		? FMath::Max(0.08f, BrushSettings.BrushRadiusCm * 0.35f)
+		: FMath::Max(0.005f, BrushSettings.BrushRadiusCm * 0.30f);
+	const int32 MaxSteps = (BrushSettings.ActiveTool == EIsrionPaintTool::Blush) ? 18 : 48;
+	const int32 Steps = FMath::Clamp(FMath::CeilToInt(Dist / StepSize), 1, MaxSteps);
 	const FVector CloneOffset = bHasCloneSource ? (CloneSourceLocalPos - CloneStrokeAnchorLocalPos) : FVector::ZeroVector;
 
 	for (int32 s = 1; s <= Steps; ++s)
@@ -747,6 +757,7 @@ void UIsrionMeshPaintEditorMode::Render(const FSceneView* View, FViewport* Viewp
 		else if (BrushSettings.ActiveTool == EIsrionPaintTool::HairMaskBrush) { RingCol = FLinearColor(1.0f, 0.25f, 0.85f); }
 		else if (BrushSettings.ActiveTool == EIsrionPaintTool::EraseToBackup) { RingCol = FLinearColor(1.0f, 0.45f, 0.15f); }
 		else if (BrushSettings.ActiveTool == EIsrionPaintTool::Freckles)      { RingCol = FLinearColor(0.95f, 0.62f, 0.22f); }
+		else if (BrushSettings.ActiveTool == EIsrionPaintTool::Blush)         { RingCol = FLinearColor(1.0f, 0.42f, 0.54f); }
 
 		const float Scale = static_cast<float>(TM.GetScale3D().GetMax());
 		const float RingOffset = FMath::Clamp(BrushSettings.BrushRadiusCm * 0.15f, 0.012f, 0.12f);

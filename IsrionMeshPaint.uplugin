@@ -1,9 +1,9 @@
 {
 	"FileVersion": 3,
-	"Version": 6,
-	"VersionName": "1.3.0",
+	"Version": 7,
+	"VersionName": "1.4.0",
 	"FriendlyName": "Isrion Mesh & Hair Paint",
-	"Description": "Покраска статических и скелетных сеток (BaseColor, Roughness, Metallic, AO), веснушки, клон-штамп, лечение пятен Tripo, бэкап материалов/текстур и студия реалистичных волос в UE 5.9.",
+	"Description": "Покраска статических и скелетных сеток (BaseColor, Roughness, Metallic, AO), веснушки, румяна, клон-штамп, лечение пятен Tripo, бэкап материалов/текстур и студия волос (включая параметрические Hair Cards с альфа-маской) в UE 5.9.",
 	"Category": "Editor",
 	"CreatedBy": "Isrion Team",
 	"CreatedByURL": "",
