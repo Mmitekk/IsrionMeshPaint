@@ -668,8 +668,8 @@ void UIsrionMeshPaintEditorMode::PaintStrokeTo(const FVector& TargetLocalPos, co
 {
 	const FVector Delta3D = TargetLocalPos - LastStrokeLocalPos;
 	const float Dist = static_cast<float>(Delta3D.Size());
-	const float StepSize = FMath::Max(0.15f, BrushSettings.BrushRadiusCm * 0.30f);
-	const int32 Steps = FMath::Clamp(FMath::CeilToInt(Dist / StepSize), 1, 24);
+	const float StepSize = FMath::Max(0.005f, BrushSettings.BrushRadiusCm * 0.30f);
+	const int32 Steps = FMath::Clamp(FMath::CeilToInt(Dist / StepSize), 1, 48);
 	const FVector CloneOffset = bHasCloneSource ? (CloneSourceLocalPos - CloneStrokeAnchorLocalPos) : FVector::ZeroVector;
 
 	for (int32 s = 1; s <= Steps; ++s)
@@ -728,8 +728,9 @@ void UIsrionMeshPaintEditorMode::Render(const FSceneView* View, FViewport* Viewp
 		else if (BrushSettings.ActiveTool == EIsrionPaintTool::EraseToBackup) { RingCol = FLinearColor(1.0f, 0.45f, 0.15f); }
 
 		const float Scale = static_cast<float>(TM.GetScale3D().GetMax());
-		DrawCircle(PDI, WorldPos + WorldNorm * 0.12f, Axis1, Axis2, RingCol, BrushSettings.BrushRadiusCm * Scale, 36, SDPG_Foreground, 0.0f);
-		PDI->DrawLine(WorldPos, WorldPos + WorldNorm * (BrushSettings.BrushRadiusCm * 0.45f * Scale), RingCol, SDPG_Foreground, 0.0f);
+		const float RingOffset = FMath::Clamp(BrushSettings.BrushRadiusCm * 0.15f, 0.012f, 0.12f);
+		DrawCircle(PDI, WorldPos + WorldNorm * RingOffset, Axis1, Axis2, RingCol, BrushSettings.BrushRadiusCm * Scale, 36, SDPG_Foreground, 0.0f);
+		PDI->DrawLine(WorldPos, WorldPos + WorldNorm * (FMath::Max(0.03f, BrushSettings.BrushRadiusCm * 0.45f) * Scale), RingCol, SDPG_Foreground, 0.0f);
 	}
 }
 
@@ -743,7 +744,7 @@ void UIsrionMeshPaintEditorMode::DrawHUD(FEditorViewportClient* ViewportClient, 
 
 	UFont* Font = GEngine->GetSmallFont();
 	const FString HudLine = FString::Printf(
-		TEXT("Isrion Mesh Paint | R=%.1f см  Сила=%.0f%% | ЛКМ: Рисовать | Alt+ЛКМ: Камера | Shift+ЛКМ: Пипетка | Ctrl+ЛКМ: Штамп | [/]: Размер | Ctrl+Z/S"),
+		TEXT("Isrion Mesh Paint | R=%.2f см  Сила=%.0f%% | ЛКМ: Рисовать | Alt+ЛКМ: Камера | Shift+ЛКМ: Пипетка | Ctrl+ЛКМ: Штамп | [/]: Размер | Ctrl+Z/S"),
 		BrushSettings.BrushRadiusCm, BrushSettings.BrushStrength * 100.0f);
 	FCanvasTextItem TextItem(FVector2D(16.0, CanvasHUD->GetRenderTarget()->GetSizeXY().Y - 34.0), FText::FromString(HudLine), Font, FLinearColor(0.95f, 0.95f, 0.95f));
 	TextItem.EnableShadow(FLinearColor::Black);
@@ -871,7 +872,7 @@ bool UIsrionMeshPaintEditorMode::InputKey(FEditorViewportClient* ViewportClient,
 	{
 		if (Key == EKeys::LeftBracket)
 		{
-			BrushSettings.BrushRadiusCm = FMath::Max(0.2f, BrushSettings.BrushRadiusCm * 0.85f);
+			BrushSettings.BrushRadiusCm = FMath::Max(0.01f, BrushSettings.BrushRadiusCm * 0.85f);
 			ViewportClient->Invalidate();
 			return true;
 		}

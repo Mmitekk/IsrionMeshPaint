@@ -54,7 +54,7 @@ struct ISRIONMESHPAINT_API FIsrionMeshPaintBrushSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Brush", meta = (DisplayName = "Инструмент", ToolTip = "Активный инструмент редактирования текстуры на меше."))
 	EIsrionPaintTool ActiveTool = EIsrionPaintTool::Brush;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Brush", meta = (DisplayName = "Радиус кисти (см)", ToolTip = "Мировой радиус кисти на поверхности сетки (см). Клавиши [ и ].", ClampMin = "0.2", ClampMax = "50.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Brush", meta = (DisplayName = "Радиус кисти (см)", ToolTip = "Мировой радиус кисти на поверхности сетки (см, от 0.01 см / 0.1 мм). Клавиши [ и ].", ClampMin = "0.01", ClampMax = "50.0"))
 	float BrushRadiusCm = 3.5f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Brush", meta = (DisplayName = "Сила (прозрачность)", ToolTip = "Интенсивность наложения цвета/PBR за один шаг (0..1).", ClampMin = "0.02", ClampMax = "1.0"))

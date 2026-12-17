@@ -1829,7 +1829,6 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 			return false;
 		}
 
-		const float RadiusSq = FMath::Square(Settings.BrushRadiusCm);
 		const float InnerFrac = 1.0f - FMath::Clamp(Settings.BrushFalloff, 0.0f, 0.99f);
 		const FVector3f C3(CenterPos);
 		const FVector3f N3(CenterNorm.GetSafeNormal());
@@ -1867,12 +1866,12 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 			const float CenterLum = 0.2126f * CenterSR + 0.7152f * CenterSG + 0.0722f * CenterSB;
 			const bool bCenterIsCleanNonBlack = bHasCenterCol && (CenterLum >= 0.10f);
 
-			// Tight coplanar front-surface ring right outside brush perimeter (capped at +2.5cm)
-			const float RingOuter = Settings.BrushRadiusCm + FMath::Min(2.5f, Settings.BrushRadiusCm * 0.35f);
+			// Tight coplanar front-surface ring right outside brush perimeter (scales cleanly down to 0.01 cm micro-brushes)
+			const float RingOuter = Settings.BrushRadiusCm + FMath::Clamp(Settings.BrushRadiusCm * 0.45f, 0.08f, 2.5f);
 			const float RingInner = Settings.BrushRadiusCm * 0.85f;
 			const float RingMinSq = FMath::Square(RingInner);
 			const float RingMaxSq = FMath::Square(RingOuter);
-			const float MaxPlaneOffset = FMath::Max(0.25f, Settings.BrushRadiusCm * 0.30f);
+			const float MaxPlaneOffset = FMath::Max(0.10f, Settings.BrushRadiusCm * 0.30f);
 
 			TArray<int32> RingTris;
 			MeshCache.GatherTrianglesInSphere(CenterPos, RingOuter * 1.05f, bMultiSharedSlots ? -1 : CurrentSlot.SlotIndex, RingTris);
@@ -2084,6 +2083,13 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 			}
 			const float InvDenom = 1.0f / Denom;
 
+			// Guarantee sub-texel micro-brushes (0.01..0.10 cm) never skip pixels on 1K/2K/4K textures
+			const float TriArea3D = 0.5f * FVector3f::CrossProduct(Tri.Pos[1] - Tri.Pos[0], Tri.Pos[2] - Tri.Pos[0]).Size();
+			const float TriAreaTexels = 0.5f * FMath::Abs(Denom) * static_cast<float>(Width) * static_cast<float>(Height);
+			const float TexelWorldSize = (TriAreaTexels > 1e-4f) ? FMath::Sqrt(TriArea3D / TriAreaTexels) : 0.0f;
+			const float EffRadius = FMath::Max(Settings.BrushRadiusCm, TexelWorldSize * 0.75f);
+			const float EffRadiusSq = FMath::Square(EffRadius);
+
 			for (int32 RawY = Y0; RawY <= Y1; ++RawY)
 			{
 				const int32 TY = ((RawY % Height) + Height) % Height;
@@ -2111,7 +2117,7 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 					const float ClampedW = 1.0f - ClampedU - ClampedV;
 					const FVector3f P3D = Tri.Pos[0] * ClampedW + Tri.Pos[1] * ClampedU + Tri.Pos[2] * ClampedV;
 					const float DistSq = FVector3f::DistSquared(P3D, C3);
-					if (DistSq > RadiusSq)
+					if (DistSq > EffRadiusSq)
 					{
 						continue;
 					}
@@ -2123,7 +2129,7 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 					}
 					VisitedTexels.Add(PixelIdx);
 
-					const float DistNorm = FMath::Sqrt(DistSq) / FMath::Max(0.01f, Settings.BrushRadiusCm);
+					const float DistNorm = FMath::Sqrt(DistSq) / FMath::Max(0.005f, EffRadius);
 					const float FalloffAlpha = (DistNorm <= InnerFrac)
 						? 1.0f
 						: (1.0f - FMath::SmoothStep(InnerFrac, 1.0f, DistNorm));

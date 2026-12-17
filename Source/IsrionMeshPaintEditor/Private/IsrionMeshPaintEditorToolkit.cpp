@@ -501,10 +501,10 @@ TSharedRef<SWidget> FIsrionMeshPaintEditorToolkit::BuildMeshPaintTab()
 			+ SHorizontalBox::Slot().FillWidth(0.55f).VAlign(VAlign_Center) [ SNew(STextBlock).Text(LOCTEXT("RadLbl", "Радиус (см) [/]")) ]
 			+ SHorizontalBox::Slot().FillWidth(0.45f)
 			[
-				SNew(SNumericEntryBox<float>).MinValue(0.2f).MaxValue(50.0f).MinSliderValue(0.3f).MaxSliderValue(25.0f).AllowSpin(true)
+				SNew(SNumericEntryBox<float>).MinValue(0.01f).MaxValue(50.0f).MinSliderValue(0.01f).MaxSliderValue(15.0f).SliderExponent(3.0f).Delta(0.01f).MaxFractionalDigits(2).AllowSpin(true)
 				.Value_Lambda([this]() { UIsrionMeshPaintEditorMode* M = GetPaintMode(); return M ? M->BrushSettings.BrushRadiusCm : 3.5f; })
-				.OnValueChanged_Lambda([this](float V) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BrushRadiusCm = V; M->InvalidateAssociatedViewports(); } })
-				.OnValueCommitted_Lambda([this](float V, ETextCommit::Type) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BrushRadiusCm = FMath::Clamp(V, 0.2f, 50.0f); M->InvalidateAssociatedViewports(); } })
+				.OnValueChanged_Lambda([this](float V) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BrushRadiusCm = FMath::Clamp(V, 0.01f, 50.0f); M->InvalidateAssociatedViewports(); } })
+				.OnValueCommitted_Lambda([this](float V, ETextCommit::Type) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.BrushRadiusCm = FMath::Clamp(V, 0.01f, 50.0f); M->InvalidateAssociatedViewports(); } })
 			]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
