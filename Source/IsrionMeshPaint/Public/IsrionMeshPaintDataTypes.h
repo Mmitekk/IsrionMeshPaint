@@ -37,7 +37,8 @@ enum class EIsrionPaintTool : uint8
 UENUM(BlueprintType)
 enum class EIsrionHairPreset : uint8
 {
-	RavenBlack UMETA(DisplayName = "Вороное крыло (чёрные)", ToolTip = "Глубокий натуральный чёрный с живым шелковистым блеском (без пластиковой серости)."),
+	ObsidianBlack UMETA(DisplayName = "Угольно-чёрный (без синевы)", ToolTip = "Насыщенный натуральный чёрный цвет волос без синего отлива (как у Йеннифэр / на фото Люсии) с мягким шелковистым блеском."),
+	RavenBlack UMETA(DisplayName = "Вороное крыло (с синим отливом)", ToolTip = "Глубокий чёрный с холодным синеватым отливом воронова крыла."),
 	EspressoBrown UMETA(DisplayName = "Горький эспрессо", ToolTip = "Тёмно-коричневый шатен, естественно подходящий под модель Люсии."),
 	WarmChestnut UMETA(DisplayName = "Тёплый каштан", ToolTip = "Насыщенный каштановый оттенок с тёплыми золотистыми кончиками."),
 	AuburnCopper UMETA(DisplayName = "Медно-рыжий", ToolTip = "Яркий медный/рыжий цвет с тёмными корнями."),
@@ -188,6 +189,12 @@ struct ISRIONMESHPAINT_API FIsrionHairStudioSettings
 		Preset = InPreset;
 		switch (InPreset)
 		{
+		case EIsrionHairPreset::ObsidianBlack:
+			RootColor = FLinearColor(0.0045f, 0.0040f, 0.0036f, 1.0f);
+			MidColor  = FLinearColor(0.0095f, 0.0082f, 0.0072f, 1.0f);
+			TipColor  = FLinearColor(0.0165f, 0.0142f, 0.0122f, 1.0f);
+			HairBaseRoughness = 0.30f; HairSpecularSheen = 0.22f;
+			break;
 		case EIsrionHairPreset::RavenBlack:
 			RootColor = FLinearColor(0.008f, 0.008f, 0.011f, 1.0f);
 			MidColor  = FLinearColor(0.016f, 0.016f, 0.022f, 1.0f);

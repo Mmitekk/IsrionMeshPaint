@@ -33,7 +33,8 @@ void FIsrionMeshPaintEditorToolkit::Init(const TSharedPtr<IToolkitHost>& InitToo
 	FModeToolkit::Init(InitToolkitHost, InOwningMode);
 
 	HairPresetOptions = {
-		MakeShared<FString>(TEXT("Вороное крыло (чёрные)")),
+		MakeShared<FString>(TEXT("Угольно-чёрный (без синевы)")),
+		MakeShared<FString>(TEXT("Вороное крыло (с синим отливом)")),
 		MakeShared<FString>(TEXT("Горький эспрессо")),
 		MakeShared<FString>(TEXT("Тёплый каштан")),
 		MakeShared<FString>(TEXT("Медно-рыжий")),
