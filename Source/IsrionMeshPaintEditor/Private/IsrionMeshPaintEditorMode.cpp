@@ -391,6 +391,7 @@ FString UIsrionMeshPaintEditorMode::GetActiveToolHint() const
 	case EIsrionPaintTool::SmudgeBlur:       return TEXT("Смягчить: ведите ЛКМ по стыкам — сглаживает границы цвета и рельеф Normal Map.");
 	case EIsrionPaintTool::Eyedropper:       return TEXT("Пипетка: кликните ЛКМ по модели (или Shift+ЛКМ в любом инструменте).");
 	case EIsrionPaintTool::EraseToBackup:    return TEXT("Ластик: ведите ЛКМ, чтобы вернуть область к исходной текстуре.");
+	case EIsrionPaintTool::Freckles:         return TEXT("Веснушки: кликайте или мягко ведите ЛКМ по носу и щекам (для обеих щёк сразу включите «Симметрия X»).");
 	case EIsrionPaintTool::FillUVIsland:     return TEXT("Залить UV: кликните ЛКМ по сегменту сетки (UV-острову).");
 	case EIsrionPaintTool::FillColorWand:    return TEXT("По цвету: кликните ЛКМ по участку — зальёт схожий цвет в пределах допуска.");
 	case EIsrionPaintTool::FillMaterialSlot: return TEXT("Весь слот: кликните по мешу или нажмите кнопку «Весь слот».");
@@ -668,6 +669,25 @@ void UIsrionMeshPaintEditorMode::PaintStrokeTo(const FVector& TargetLocalPos, co
 {
 	const FVector Delta3D = TargetLocalPos - LastStrokeLocalPos;
 	const float Dist = static_cast<float>(Delta3D.Size());
+	if (BrushSettings.ActiveTool == EIsrionPaintTool::Freckles)
+	{
+		const float FreckleStep = FMath::Max(0.30f, BrushSettings.BrushRadiusCm * 0.55f);
+		if (Dist < FreckleStep)
+		{
+			return;
+		}
+		const int32 Steps = FMath::Clamp(FMath::FloorToInt(Dist / FreckleStep), 1, 12);
+		for (int32 s = 1; s <= Steps; ++s)
+		{
+			const float T = static_cast<float>(s) / static_cast<float>(Steps);
+			const FVector P = FMath::Lerp(LastStrokeLocalPos, TargetLocalPos, T);
+			Canvas.ApplyBrushStroke3D(
+				MeshCache, P, TargetLocalNorm, Delta3D,
+				BrushSettings, false, FVector::ZeroVector, bShiftDown);
+		}
+		LastStrokeLocalPos = TargetLocalPos;
+		return;
+	}
 	const float StepSize = FMath::Max(0.005f, BrushSettings.BrushRadiusCm * 0.30f);
 	const int32 Steps = FMath::Clamp(FMath::CeilToInt(Dist / StepSize), 1, 48);
 	const FVector CloneOffset = bHasCloneSource ? (CloneSourceLocalPos - CloneStrokeAnchorLocalPos) : FVector::ZeroVector;
@@ -726,6 +746,7 @@ void UIsrionMeshPaintEditorMode::Render(const FSceneView* View, FViewport* Viewp
 		else if (BrushSettings.ActiveTool == EIsrionPaintTool::HealInpaint) { RingCol = FLinearColor(0.25f, 1.0f, 0.45f); }
 		else if (BrushSettings.ActiveTool == EIsrionPaintTool::HairMaskBrush) { RingCol = FLinearColor(1.0f, 0.25f, 0.85f); }
 		else if (BrushSettings.ActiveTool == EIsrionPaintTool::EraseToBackup) { RingCol = FLinearColor(1.0f, 0.45f, 0.15f); }
+		else if (BrushSettings.ActiveTool == EIsrionPaintTool::Freckles)      { RingCol = FLinearColor(0.95f, 0.62f, 0.22f); }
 
 		const float Scale = static_cast<float>(TM.GetScale3D().GetMax());
 		const float RingOffset = FMath::Clamp(BrushSettings.BrushRadiusCm * 0.15f, 0.012f, 0.12f);

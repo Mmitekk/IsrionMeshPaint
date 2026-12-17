@@ -2039,6 +2039,91 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 			}
 		}
 
+		struct FFreckleSpot
+		{
+			FVector3f Pos;
+			FVector3f AxisA;
+			FVector3f AxisB;
+			float RadiusA;
+			float RadiusB;
+			float Weight;
+			float WarmMul;
+		};
+		TArray<FFreckleSpot> FreckleSpots;
+		if (Settings.ActiveTool == EIsrionPaintTool::Freckles)
+		{
+			static uint32 FreckleDabCounter = 1u;
+			const uint32 PosHash = HashCombine(
+				HashCombine(GetTypeHash(FMath::RoundToInt(C3.X * 100.0f)), GetTypeHash(FMath::RoundToInt(C3.Y * 100.0f))),
+				GetTypeHash(FMath::RoundToInt(C3.Z * 100.0f)));
+			FRandomStream Rng(static_cast<int32>(PosHash ^ (FreckleDabCounter++ * 2654435761u)));
+
+			FVector3f T1, T2;
+			const FVector3f RefN = N3.IsNearlyZero() ? FVector3f(0.0f, 1.0f, 0.0f) : N3;
+			RefN.FindBestAxisVectors(T1, T2);
+
+			const float BrushR = FMath::Max(0.10f, Settings.BrushRadiusCm);
+			const float Density = FMath::Clamp(Settings.FreckleDensity, 0.10f, 1.0f);
+			const float BaseSize = FMath::Clamp(Settings.FreckleSizeCm, 0.02f, 0.35f);
+			const float AreaCm2 = PI * BrushR * BrushR;
+			const int32 TargetSpots = FMath::Clamp(FMath::RoundToInt(AreaCm2 * FMath::Lerp(1.2f, 5.2f, Density)), 3, 64);
+			FreckleSpots.Reserve(TargetSpots);
+
+			for (int32 s = 0; s < TargetSpots; ++s)
+			{
+				FVector3f SpotPos = C3;
+				float NormR = 0.0f;
+				bool bAccepted = false;
+				for (int32 Attempt = 0; Attempt < 3; ++Attempt)
+				{
+					const float Ang = Rng.FRandRange(0.0f, 2.0f * PI);
+					NormR = FMath::Pow(Rng.FRand(), 0.72f);
+					const float DistR = BrushR * NormR * 0.92f;
+					SpotPos = C3 + T1 * (DistR * FMath::Cos(Ang)) + T2 * (DistR * FMath::Sin(Ang));
+
+					// Keep freckles organically spaced instead of clumping on top of each other
+					const float MinSepSq = FMath::Square(BaseSize * 1.45f);
+					bool bTooClose = false;
+					for (const FFreckleSpot& Existing : FreckleSpots)
+					{
+						if (FVector3f::DistSquared(Existing.Pos, SpotPos) < MinSepSq)
+						{
+							bTooClose = true;
+							break;
+						}
+					}
+					if (!bTooClose || Attempt == 2)
+					{
+						bAccepted = true;
+						break;
+					}
+				}
+				if (!bAccepted)
+				{
+					continue;
+				}
+
+				const float EdgeFade = (NormR <= InnerFrac)
+					? 1.0f
+					: (1.0f - FMath::SmoothStep(InnerFrac, 1.0f, NormR));
+				const float SpotRad = BaseSize * Rng.FRandRange(0.50f, 1.50f);
+				const float Aspect = Rng.FRandRange(0.76f, 1.32f);
+				const float Rot = Rng.FRandRange(0.0f, PI);
+				const float C = FMath::Cos(Rot);
+				const float S = FMath::Sin(Rot);
+
+				FFreckleSpot Spot;
+				Spot.Pos = SpotPos;
+				Spot.AxisA = T1 * C + T2 * S;
+				Spot.AxisB = -T1 * S + T2 * C;
+				Spot.RadiusA = SpotRad * Aspect;
+				Spot.RadiusB = SpotRad / Aspect;
+				Spot.Weight = Rng.FRandRange(0.38f, 1.0f) * FMath::Max(0.18f, EdgeFade);
+				Spot.WarmMul = Rng.FRandRange(0.82f, 1.18f);
+				FreckleSpots.Add(Spot);
+			}
+		}
+
 		FIntRect LocalDirty(0, 0, 0, 0);
 		TSet<int32> VisitedTexels;
 		VisitedTexels.Reserve(2048);
@@ -2284,6 +2369,51 @@ bool FIsrionTextureCanvas::ApplyBrushStroke3D(
 						const FLinearColor SrcCol(ReadRefBC[CY * Width + CX]);
 						const FLinearColor CurCol(BaseColorPixels[PixelIdx]);
 						BaseColorPixels[PixelIdx] = FMath::Lerp(CurCol, SrcCol, Alpha).ToFColor(true);
+					}
+					else if (Settings.ActiveTool == EIsrionPaintTool::Freckles)
+					{
+						float BestSpotAlpha = 0.0f;
+						float BestWarm = 1.0f;
+						const float MinSpotR = FMath::Max(0.01f, TexelWorldSize * 0.85f);
+						for (const FFreckleSpot& Spot : FreckleSpots)
+						{
+							const FVector3f Rel = P3D - Spot.Pos;
+							const float RA = FMath::Max(Spot.RadiusA, MinSpotR);
+							const float RB = FMath::Max(Spot.RadiusB, MinSpotR);
+							const float DA = FVector3f::DotProduct(Rel, Spot.AxisA) / RA;
+							const float DB = FVector3f::DotProduct(Rel, Spot.AxisB) / RB;
+							const float EllSq = DA * DA + DB * DB;
+							if (EllSq >= 1.0f)
+							{
+								continue;
+							}
+							const float EllDist = FMath::Sqrt(EllSq);
+							const float SoftMask = (1.0f - FMath::SmoothStep(0.18f, 1.0f, EllDist)) * Spot.Weight;
+							if (SoftMask > BestSpotAlpha)
+							{
+								BestSpotAlpha = SoftMask;
+								BestWarm = Spot.WarmMul;
+							}
+						}
+						if (BestSpotAlpha <= 0.005f)
+						{
+							continue;
+						}
+						const FLinearColor Cur(BaseColorPixels[PixelIdx]);
+						const FLinearColor FC(
+							FMath::Clamp(Settings.FreckleColor.R * BestWarm, 0.0f, 1.0f),
+							FMath::Clamp(Settings.FreckleColor.G * BestWarm, 0.0f, 1.0f),
+							FMath::Clamp(Settings.FreckleColor.B * BestWarm, 0.0f, 1.0f),
+							1.0f);
+						// Natural multiply-tinted skin blend preserves nose/cheek highlights & shadows
+						const FLinearColor MulSkin(
+							Cur.R * FMath::Lerp(0.35f, 0.92f, FC.R),
+							Cur.G * FMath::Lerp(0.28f, 0.86f, FC.G),
+							Cur.B * FMath::Lerp(0.22f, 0.80f, FC.B),
+							1.0f);
+						const FLinearColor TargetCol = FMath::Lerp(MulSkin, FC, 0.35f);
+						const float FinalAlpha = FMath::Clamp(BestSpotAlpha * Settings.BrushStrength * 0.85f, 0.0f, 0.92f);
+						BaseColorPixels[PixelIdx] = FMath::Lerp(Cur, TargetCol, FinalAlpha).ToFColor(true);
 					}
 					else if (Settings.ActiveTool == EIsrionPaintTool::HairStrandBrush)
 					{

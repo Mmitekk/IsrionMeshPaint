@@ -451,9 +451,11 @@ TSharedRef<SWidget> FIsrionMeshPaintEditorToolkit::BuildMeshPaintTab()
 	ToolGrid->AddSlot(2, 1) [ MakeToolBtn(EIsrionPaintTool::EraseToBackup,    LOCTEXT("TErase", "Ластик"),       LOCTEXT("TEraseTip", "Возвращает область к исходному бэкапу.")) ];
 	ToolGrid->AddSlot(0, 2) [ MakeToolBtn(EIsrionPaintTool::FillUVIsland,     LOCTEXT("TFillUV","Залить UV"),    LOCTEXT("TFillUVTip","Кликните по сегменту сетки, чтобы залить его UV-остров.")) ];
 	ToolGrid->AddSlot(1, 2) [ MakeToolBtn(EIsrionPaintTool::FillColorWand,    LOCTEXT("TFillCW","По цвету"),     LOCTEXT("TFillCWTip","Кликните по цвету на сетке — зальёт связную область схожего оттенка.")) ];
-	ToolGrid->AddSlot(2, 2)
-	[
-		SNew(SBorder).Padding(2.0f).BorderImage(FAppStyle::GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0.25f, 0.25f, 0.25f, 0.7f))
+	ToolGrid->AddSlot(2, 2) [ MakeToolBtn(EIsrionPaintTool::Freckles,         LOCTEXT("TFreck", "Веснушки"),     LOCTEXT("TFreckTip", "Натуральная кисть веснушек: органично рассыпает точки разного размера и теплоты по носу и щекам.")) ];
+
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f) [ ToolGrid ]
+		+ SVerticalBox::Slot().AutoHeight().Padding(2.0f, 2.0f)
 		[
 			SNew(SButton)
 			.HAlign(HAlign_Center)
@@ -470,13 +472,9 @@ TSharedRef<SWidget> FIsrionMeshPaintEditorToolkit::BuildMeshPaintTab()
 			[
 				SNew(STextBlock)
 				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
-				.Text(LOCTEXT("TFillSl", "Весь слот!"))
+				.Text(LOCTEXT("TFillSl", "Залить весь активный слот"))
 			]
 		]
-	];
-
-	return SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f) [ ToolGrid ]
 
 		// Active tool quick hint
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 2.0f)
@@ -563,6 +561,99 @@ TSharedRef<SWidget> FIsrionMeshPaintEditorToolkit::BuildMeshPaintTab()
 				.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.bMirrorSymmetryX = (S == ECheckBoxState::Checked); } })
 				[
 					SNew(STextBlock).Text(LOCTEXT("SymChk", "Симметрия X"))
+				]
+			]
+		]
+
+		// Dedicated Freckles Panel (auto-shown when Freckles tool is active)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush("ToolPanel.GroupBorder"))
+			.Padding(6.0f)
+			.Visibility_Lambda([this]()
+			{
+				UIsrionMeshPaintEditorMode* M = GetPaintMode();
+				return (M && M->BrushSettings.ActiveTool == EIsrionPaintTool::Freckles) ? EVisibility::Visible : EVisibility::Collapsed;
+			})
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+				[
+					SNew(STextBlock)
+					.Text(LOCTEXT("FreckHdr", "Настройки веснушек"))
+					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+					.ColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.78f, 0.45f)))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+				[
+					MakeColorPickerButton(
+						[this]() { UIsrionMeshPaintEditorMode* M = GetPaintMode(); return M ? M->BrushSettings.FreckleColor : FLinearColor(0.24f, 0.11f, 0.055f, 1.0f); },
+						[this](const FLinearColor& C) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.FreckleColor = C; } },
+						LOCTEXT("FreckColLbl", "Цвет веснушек"),
+						LOCTEXT("FreckColTip", "Базовый оттенок веснушек (автоматически мягко смешивается с кожей и варьируется по яркости).")
+					)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 2.0f, 0.0f)
+					[
+						SNew(SButton).HAlign(HAlign_Center)
+						.ToolTipText(LOCTEXT("FreckPre1Tip", "Лёгкие золотисто-рыжие солнечные веснушки."))
+						.OnClicked_Lambda([this]() -> FReply
+						{
+							if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.FreckleColor = FLinearColor(0.38f, 0.19f, 0.09f, 1.0f); }
+							return FReply::Handled();
+						})
+						[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 8)).Text(LOCTEXT("FreckPre1", "Светлые")) ]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f, 0.0f)
+					[
+						SNew(SButton).HAlign(HAlign_Center)
+						.ToolTipText(LOCTEXT("FreckPre2Tip", "Натуральные тёплые рыже-коричневые веснушки (как у Люсии)."))
+						.OnClicked_Lambda([this]() -> FReply
+						{
+							if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.FreckleColor = FLinearColor(0.24f, 0.11f, 0.055f, 1.0f); }
+							return FReply::Handled();
+						})
+						[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 8)).Text(LOCTEXT("FreckPre2", "Тёплые")) ]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f, 0.0f, 0.0f, 0.0f)
+					[
+						SNew(SButton).HAlign(HAlign_Center)
+						.ToolTipText(LOCTEXT("FreckPre3Tip", "Выразительные тёмно-коричневые веснушки."))
+						.OnClicked_Lambda([this]() -> FReply
+						{
+							if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.FreckleColor = FLinearColor(0.12f, 0.055f, 0.030f, 1.0f); }
+							return FReply::Handled();
+						})
+						[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 8)).Text(LOCTEXT("FreckPre3", "Тёмные")) ]
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(0.55f).VAlign(VAlign_Center) [ SNew(STextBlock).Text(LOCTEXT("FreckDenLbl", "Плотность")) ]
+					+ SHorizontalBox::Slot().FillWidth(0.45f)
+					[
+						SNew(SNumericEntryBox<float>).MinValue(0.10f).MaxValue(1.0f).MinSliderValue(0.10f).MaxSliderValue(1.0f).Delta(0.05f).MaxFractionalDigits(2).AllowSpin(true)
+						.Value_Lambda([this]() { UIsrionMeshPaintEditorMode* M = GetPaintMode(); return M ? M->BrushSettings.FreckleDensity : 0.55f; })
+						.OnValueChanged_Lambda([this](float V) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.FreckleDensity = FMath::Clamp(V, 0.10f, 1.0f); } })
+						.OnValueCommitted_Lambda([this](float V, ETextCommit::Type) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.FreckleDensity = FMath::Clamp(V, 0.10f, 1.0f); } })
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(0.55f).VAlign(VAlign_Center) [ SNew(STextBlock).Text(LOCTEXT("FreckSzLbl", "Размер (см)")) ]
+					+ SHorizontalBox::Slot().FillWidth(0.45f)
+					[
+						SNew(SNumericEntryBox<float>).MinValue(0.02f).MaxValue(0.35f).MinSliderValue(0.03f).MaxSliderValue(0.25f).Delta(0.01f).MaxFractionalDigits(2).AllowSpin(true)
+						.Value_Lambda([this]() { UIsrionMeshPaintEditorMode* M = GetPaintMode(); return M ? M->BrushSettings.FreckleSizeCm : 0.085f; })
+						.OnValueChanged_Lambda([this](float V) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.FreckleSizeCm = FMath::Clamp(V, 0.02f, 0.35f); } })
+						.OnValueCommitted_Lambda([this](float V, ETextCommit::Type) { if (UIsrionMeshPaintEditorMode* M = GetPaintMode()) { M->BrushSettings.FreckleSizeCm = FMath::Clamp(V, 0.02f, 0.35f); } })
+					]
 				]
 			]
 		]

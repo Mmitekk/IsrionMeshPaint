@@ -26,6 +26,7 @@ enum class EIsrionPaintTool : uint8
 	FillColorWand UMETA(DisplayName = "Залить по цвету", ToolTip = "Заливает связную область схожего цвета (как Magic Wand) в пределах допуска."),
 	FillMaterialSlot UMETA(DisplayName = "Залить весь слот", ToolTip = "Заливает все треугольники активного слота материала."),
 	EraseToBackup UMETA(DisplayName = "Ластик к оригиналу", ToolTip = "Возвращает область под кистью к состоянию из резервной копии (бэкапа)."),
+	Freckles UMETA(DisplayName = "Веснушки", ToolTip = "Натурально рассыпает органичные веснушки по лицу (носу, щекам) с разным размером и мягким наложением на тон кожи."),
 	HairStrandBrush UMETA(DisplayName = "Кисть прядей волос", ToolTip = "Рисует направленные волоски по движению мыши одновременно в BaseColor, Normal и Roughness."),
 	HairMaskBrush UMETA(DisplayName = "Кисть маски волос", ToolTip = "Помечает область волос на общем атласе тела (ЛКМ — добавить, Shift+ЛКМ — стереть)."),
 	HairAutoMask UMETA(DisplayName = "Авто-маска волос", ToolTip = "Клик по волосам автоматически выделяет связную область волос по цвету.")
@@ -98,6 +99,15 @@ struct ISRIONMESHPAINT_API FIsrionMeshPaintBrushSettings
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Options", meta = (DisplayName = "Симметрия по X", ToolTip = "Зеркально дублирует мазок по левой и правой стороне модели."))
 	bool bMirrorSymmetryX = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Freckles", meta = (DisplayName = "Цвет веснушек", ToolTip = "Базовый тёплый оттенок веснушек (смешивается с тоном кожи с лёгкой органичной вариацией)."))
+	FLinearColor FreckleColor = FLinearColor(0.24f, 0.11f, 0.055f, 1.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Freckles", meta = (DisplayName = "Плотность веснушек", ToolTip = "Количество веснушек на один клик/мазок кисти (0.1 = редкие, 1.0 = густая россыпь).", ClampMin = "0.10", ClampMax = "1.0"))
+	float FreckleDensity = 0.55f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Freckles", meta = (DisplayName = "Размер веснушек (см)", ToolTip = "Средний радиус одной веснушки в см (0.06..0.11 см — натуральные веснушки на лице).", ClampMin = "0.02", ClampMax = "0.35"))
+	float FreckleSizeCm = 0.085f;
 };
 
 /** Настройки студии реализма волос для вкладки «Волосы». */
