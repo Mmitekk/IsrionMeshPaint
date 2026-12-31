@@ -23,6 +23,7 @@
 #include "CanvasTypes.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Styling/AppStyle.h"
 
 #define LOCTEXT_NAMESPACE "UIsrionMeshPaintEditorMode"
 
@@ -33,7 +34,7 @@ UIsrionMeshPaintEditorMode::UIsrionMeshPaintEditorMode()
 	Info = FEditorModeInfo(
 		ModeID,
 		LOCTEXT("MeshPaintModeName", "Isrion Mesh Paint"),
-		FSlateIcon(),
+		FSlateIcon(FAppStyle::GetAppStyleSetName(), "MeshPaint.Brush"),
 		true
 	);
 

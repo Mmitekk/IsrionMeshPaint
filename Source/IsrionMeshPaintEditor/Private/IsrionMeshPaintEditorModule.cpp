@@ -107,7 +107,7 @@ void FIsrionMeshPaintEditorModule::RegisterToolbarExtensions()
 								NAME_None,
 								LOCTEXT("SkelMeshPaintBtn", "Isrion Mesh Paint"),
 								LOCTEXT("SkelMeshPaintTip", "Включить кисть покраски текстур, PBR и волос на скелетном меше"),
-								FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.ColorPicker"),
+								FSlateIcon(FAppStyle::GetAppStyleSetName(), "MeshPaint.Brush"),
 								EUserInterfaceActionType::ToggleButton
 							);
 						})
@@ -184,7 +184,7 @@ void FIsrionMeshPaintEditorModule::ExtendStaticMeshEditorToolbar()
 		FToolUIActionChoice(Action),
 		LOCTEXT("MeshPaintToolbarBtn", "Isrion Mesh Paint"),
 		LOCTEXT("MeshPaintToolbarTip", "Включить кисть покраски меша, PBR-каналов, бэкапа и студии волос"),
-		FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.ColorPicker"),
+		FSlateIcon(FAppStyle::GetAppStyleSetName(), "MeshPaint.Brush"),
 		EUserInterfaceActionType::ToggleButton
 	));
 }
@@ -246,7 +246,7 @@ void FIsrionMeshPaintEditorModule::RegisterContentBrowserExtensions()
 						MenuBuilder.AddMenuEntry(
 							LOCTEXT("CBPaintLabel", "Isrion Mesh Paint — Раскрасить сетку и волосы"),
 							LOCTEXT("CBPaintTip", "Открыть сетку в редакторе с включённым режимом Isrion Mesh Paint"),
-							FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.ColorPicker"),
+							FSlateIcon(FAppStyle::GetAppStyleSetName(), "MeshPaint.Brush"),
 							FUIAction(FExecuteAction::CreateLambda([FoundSM, FoundSKM]()
 							{
 								if (!GEditor) { return; }
